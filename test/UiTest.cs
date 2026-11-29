@@ -352,6 +352,19 @@ namespace Aura
                 return true;
             });
             Step("full screen later", () => { if (!Pause(10)) return false; var full = Application.OpenForms.OfType<FullLyricsForm>().FirstOrDefault(); if (full != null) ShotForm(full, "22b_fullscreen_later"); return true; });
+            Step("full screen queue", () =>
+            {
+                var full = Application.OpenForms.OfType<FullLyricsForm>().FirstOrDefault();
+                var v = full?.Controls.OfType<StageView>().First();
+                if (v == null) { Ok(false, "full screen is open"); return true; }
+                var ids = v.Scene.SpotIds;
+                Ok(ids.Contains("play") && ids.Contains("seek") && ids.Contains("exit") && ids.Contains("q0"), "full screen has its buttons and the queue (" + string.Join(" ", ids) + ")");
+                var want = L.Get(P.Queue[P.Order[P.Pos + 2]]);
+                Ok(v.Scene.Press("q1"), "the second song in the queue can be clicked");
+                Ok(P.Current == want, "clicking a song in the full-screen queue plays that song (" + P.Current?.Name + ", wanted " + want?.Name + ")");
+                bool lyr = v.Scene.NoLyrics; v.Scene.Press("lyr"); Ok(v.Scene.NoLyrics != lyr, "the lyrics button hides the lyrics"); v.Scene.Press("lyr");
+                return true;
+            });
             Step("full screen no lyrics", () => { P.PlayList(new[] { T("Leak (v2)").Id }.ToList()); return true; });
             Step("full screen no lyrics shot", () =>
             {

@@ -71,18 +71,15 @@
   waits until it's off.
 - **What's new** — the first time a new version opens, a short list of what
   changed (Settings → Performance → What's new shows it again).
-- **Full-screen lyrics** — two looks (V or the button at the top switches):
-  **Cover** (the default) makes the sky from the cover's colors, puts the
-  cover big on the left with the song's name under it, and keeps the lyrics
-  calm: the line being sung is white with a small glowing dot, the others
-  fade. **Space** is deep space: black, with twinkling stars, shooting
-  stars and soft splashes of violet, pink and blue (the same for every song).
-  The cover sits big in the middle with a ring that pulses with the music; the
-  lyrics are on the right (the current line glows and fills in word by word;
-  click a line to jump there), what plays next is on the left (click a card to
-  play it), and a glass player bar at the bottom slides away when the mouse
-  rests. A new song brings a short warp. F11 or K to open; Esc to leave; Space,
-  ←/→, N/P work there.
+- **Full screen** — made after Abyss: a black hole in the middle with a
+  glowing ring of dust in the cover's colors that spins and swells with the
+  music, stars flying toward you, the cover on a tilted glass card, the line
+  being sung over the hole (lit word by word when the song has word timings),
+  the queue leaning in on the left (click a song to play it) and a small
+  player bar with round buttons: show or hide the lyrics or the queue,
+  performance mode, and leave. The eye (or H) hides the buttons. Everything
+  leans a little with the mouse. F11 or K to open; Esc to leave; Space, ←/→,
+  ↑/↓ (volume), N/P work there, and scrolling changes the volume.
 - **Smooth** — the lyrics (in Now Playing and full screen) and the space scene
   are drawn by the graphics card (WPF, built into Windows), so they glide
   instead of stuttering. If that can't start, AURA falls back to its older
@@ -187,7 +184,7 @@ Not here yet: an equalizer.
 | M or Ctrl+M | mini player |
 | Ctrl+K | quick search |
 | P or Ctrl+P | performance mode |
-| V (full screen) | switch the full-screen look |
+| H (full screen) | hide or show the buttons |
 | Q | Up next |
 | F | favorite the song that's playing |
 | 1–5, 0 | rate it, clear the rating |
