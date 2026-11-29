@@ -35,10 +35,11 @@ namespace Aura
         // ---------- what's new ----------
         public static readonly (string version, string[] changes)[] Notes =
         {
-            ("0.6.0", new[]
+            ("0.5.3", new[]
             {
                 "A new full screen, like Abyss: a black hole with a glowing ring of dust in the cover's colors that moves with the music, stars flying toward you, the cover on a tilted card, the lyrics over the hole, the queue on the left and a small player bar. No clock",
                 "In full screen: click a song in the queue to play it, the eye (or H) hides the buttons, and scrolling changes the volume",
+                "Full screen lyrics are big, and songs whose lyrics have no times show them too (moving along with the song)",
             }),
             ("0.5.1", new[]
             {

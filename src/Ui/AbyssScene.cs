@@ -231,15 +231,37 @@ namespace Aura
 
         // ---------- lyrics: just the line being sung ----------
         Lyrics lyr;
+        Lyrics plainFor; List<LyricLine> plainLines = new List<LyricLine>();
+        // the lines to show: timed ones, or the plain lyrics' lines
+        List<LyricLine> Lines()
+        {
+            if (lyr == null) return plainLines = new List<LyricLine>();
+            if (lyr.Timed) return lyr.Lines;
+            if (plainFor != lyr)
+            {
+                plainFor = lyr;
+                plainLines = (lyr.Plain ?? "").Replace("\r", "").Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0 && !(x.StartsWith("[") && x.EndsWith("]")))
+                    .Select(x => new LyricLine { T = 0, Text = x }).ToList();
+            }
+            return plainLines;
+        }
         int lyrCheck = -1;
         int lineNow = -2, lineOld = -1;
         float lineFade;
         void StepLyrics(double pos, float dt)
         {
             int at = -1;
+            var lines = Lines();
             if (lyr != null && lyr.Timed)
-                for (int i = 0; i < lyr.Lines.Count; i++) { if (lyr.Lines[i].T <= pos + 0.15) at = i; else break; }
-            if (at >= 0 && lyr.Lines[at].Text.Trim().Length == 0) at = -1;
+                for (int i = 0; i < lines.Count; i++) { if (lines[i].T <= pos + 0.15) at = i; else break; }
+            else if (lines.Count > 0)
+            {
+                // lyrics without times: move through them over the length of the song
+                double d = shell.Player.Duration;
+                double k = d > 40 ? (pos - 8) / (d - 30) : d > 0 ? pos / d : 0;
+                at = k < 0 ? -1 : Math.Min(lines.Count - 1, (int)(k * lines.Count));
+            }
+            if (at >= 0 && lines[at].Text.Trim().Length == 0) at = -1;
             if (at != lineNow) { lineOld = lineNow; lineNow = at; lineFade = 0; }
 #if TESTHOOKS
             if (Environment.GetEnvironmentVariable("AURA_TEST_TRACE") != null && (int)(time * 2) % 4 == 0) Console.WriteLine("    lyrics: " + (lyr == null ? "none" : lyr.Timed ? lyr.Lines.Count + " lines" : "plain") + ", at " + pos.ToString("0.0") + " line " + lineNow);
@@ -310,7 +332,7 @@ namespace Aura
                 return;
             }
 
-            if (!NoLyrics) DrawLyrics(p, cx + R * 0.3f, cy + R * 0.42f, R * 1.0f, H * 0.021f, hue, pos);
+            if (!NoLyrics) DrawLyrics(p, cx + R * 0.74f, cy + R * 0.3f, R * 1.95f, H * 0.034f, hue, pos);
             Card(p, t, cx - R * 0.63f, cy + R * 0.53f, R, u, hue);
             if (!NoQueue) Queue(p, t, u);
             Controls(p, u, t, pos, hue);
@@ -406,10 +428,11 @@ namespace Aura
         // the line being sung, word by word when the song has word timings
         void DrawLyrics(IPaint p, float cx, float cy, float maxW, float px, float hue, double pos)
         {
-            if (lyr == null || !lyr.Timed) return;
+            var lines = Lines();
+            if (lines.Count == 0) return;
             float ease = 1 - (1 - lineFade) * (1 - lineFade);
-            if (lineOld >= 0 && lineOld < lyr.Lines.Count && lineFade < 1) Line(p, lyr.Lines[lineOld], cx, cy - px * 2f * ease, maxW, px, hue, double.MaxValue, (1 - ease) * (1 - ease) * (1 - ease) * songFade);
-            if (lineNow >= 0) Line(p, lyr.Lines[lineNow], cx, cy + px * 0.8f * (1 - ease), maxW, px, hue, pos, ease * songFade);
+            if (lineOld >= 0 && lineOld < lines.Count && lineFade < 1) Line(p, lines[lineOld], cx, cy - px * 2f * ease, maxW, px, hue, double.MaxValue, (1 - ease) * (1 - ease) * (1 - ease) * songFade);
+            if (lineNow >= 0 && lineNow < lines.Count) Line(p, lines[lineNow], cx, cy + px * 0.8f * (1 - ease), maxW, px, hue, pos, ease * songFade);
         }
 
         void Line(IPaint p, LyricLine ln, float cx, float cy, float maxW, float px, float hue, double pos, float fade)
@@ -440,7 +463,7 @@ namespace Aura
                 {
                     float k = (float)Math.Max(0, Math.Min(1, (pos - w.t) / 0.15 + 1));
                     var box = new RectangleF(x - 2, y - px * 0.3f, w.wd + px, lh + px * 0.6f);
-                    p.Text(w.w, px, true, Color.FromArgb((int)(120 * fade), 0, 0, 0), new RectangleF(box.X + 1, box.Y + 1.5f, box.Width, box.Height), 0);
+                    p.Text(w.w, px, true, Color.FromArgb((int)(120 * fade), 0, 0, 0), new RectangleF(box.X + px * 0.05f, box.Y + px * 0.07f, box.Width, box.Height), 0);
                     var c = Theme.Mix(Color.FromArgb((int)(80 * fade), 255, 255, 255), lit, k);
                     p.Text(w.w, px, true, c, box, 0);
                     x += w.wd + space;
