@@ -148,19 +148,55 @@ namespace Aura
         public Func<Track, double> BpmOf;
         readonly Random radioRnd = new Random();
 
+        // song radio: these songs, then songs like them (same artist, album, era and tempo, and your favorites),
+        // one version of each song
+        public int StartRadio(IList<Track> seeds, int size = 40)
+        {
+            seeds = seeds.Where(t => t != null).ToList();
+            if (seeds.Count == 0) return 0;
+            var artists = new HashSet<string>(seeds.Select(t => t.ArtistKey));
+            var albums = new HashSet<string>(seeds.Select(t => t.AlbumKey));
+            var eras = new HashSet<string>(seeds.Where(t => t.Era.Length > 0).Select(t => t.Era.ToLowerInvariant()));
+            var bpms = seeds.Select(t => BpmOf?.Invoke(t) ?? 0).Where(b => b > 0).ToList();
+            var taken = new HashSet<string>(seeds.Select(Library.VersionKey).Where(k => k.Length > 0));
+            double Score(Track t)
+            {
+                double s = 0.3;
+                if (artists.Contains(t.ArtistKey)) s += 2;
+                if (albums.Contains(t.AlbumKey)) s += 1.5;
+                if (t.Era.Length > 0 && eras.Contains(t.Era.ToLowerInvariant())) s += 2;
+                if (bpms.Count > 0) { double b = BpmOf?.Invoke(t) ?? 0; if (b > 0 && bpms.Any(x => Math.Abs(x - b) / x < 0.06)) s += 1.5; }
+                if (t.Fav) s += 1;
+                if (t.Rating >= 4) s += 1;
+                if (t.Plays > 0) s += Math.Min(1, t.Plays / 10.0);
+                if (t.Duration > 0 && t.Duration < 60) s -= 2;      // snippets
+                return s * (0.6 + radioRnd.NextDouble() * 0.8);
+            }
+            var ids = seeds.Select(t => t.Id).ToList();
+            foreach (var (t, _) in lib.Tracks.Where(t => !ids.Contains(t.Id)).Select(t => (t, s: Score(t))).OrderByDescending(x => x.s))
+            {
+                if (ids.Count >= size + seeds.Count) break;
+                var k = Library.VersionKey(t);
+                if (k.Length > 0 && !taken.Add(k)) continue;
+                ids.Add(t.Id);
+            }
+            PlayList(ids, 0);
+            return ids.Count;
+        }
+
         bool AddRadioSongs()
         {
             var seeds = Order.Skip(Math.Max(0, Order.Count - 5)).Select(i => lib.Get(Queue[i])).Where(t => t != null).ToList();
             if (seeds.Count == 0 || lib.Tracks.Count < 2) return false;
             var recent = new HashSet<long>(Queue.Skip(Math.Max(0, Queue.Count - 60)));
             foreach (var (t, _) in lib.History(80)) recent.Add(t.Id);
-            var artists = new HashSet<string>(seeds.Select(t => t.MainArtist.ToLowerInvariant()));
+            var artists = new HashSet<string>(seeds.Select(t => t.ArtistKey));
             var eras = new HashSet<string>(seeds.Where(t => t.Era.Length > 0).Select(t => t.Era.ToLowerInvariant()));
             var bpms = seeds.Select(t => BpmOf?.Invoke(t) ?? 0).Where(b => b > 0).ToList();
             double Score(Track t)
             {
                 double s = 0.5;
-                if (artists.Contains(t.MainArtist.ToLowerInvariant())) s += 3;
+                if (artists.Contains(t.ArtistKey)) s += 3;
                 if (t.Era.Length > 0 && eras.Contains(t.Era.ToLowerInvariant())) s += 2;
                 if (t.Fav) s += 1;
                 if (t.Rating >= 4) s += 1;

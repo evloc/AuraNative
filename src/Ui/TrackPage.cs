@@ -21,7 +21,7 @@ namespace Aura
         int anchor = -1, focus = -1;
         float listTop, rowH, colH;
         string sortKey = "added"; bool sortDesc = true;
-        Album album; Artist artist; Playlist playlist;
+        Album album; Artist artist; Playlist playlist; Mix mix;
         List<Album> artistAlbums = new List<Album>();
         List<Artist> foundArtists = new List<Artist>(); List<Album> foundAlbums = new List<Album>();
         Color headerColor = Color.Empty; long headerColorFor = -1;
@@ -55,15 +55,20 @@ namespace Aura
                     src = album?.Tracks ?? new List<Track>();
                     break;
                 case "artist":
-                    artist = lib.Artists().FirstOrDefault(a => a.Key == Route.Key);
+                    var wantArtist = Library.ArtistKeyOf(Route.Key);
+                    artist = lib.Artists().FirstOrDefault(a => a.Key == wantArtist);
                     src = (artist?.Tracks ?? new List<Track>()).OrderBy(t => t.Album.Length == 0 ? "￿" : t.Album, StringComparer.CurrentCultureIgnoreCase).ThenBy(t => t.TrackNo == 0 ? 9999 : t.TrackNo).ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase);
-                    artistAlbums = artist == null ? new List<Album>() : lib.Albums().Where(a => a.Name != "Singles" && a.Tracks.Any(t => t.MainArtist.ToLowerInvariant() == artist.Key)).OrderByDescending(a => a.Year).ToList();
+                    artistAlbums = artist == null ? new List<Album>() : lib.Albums().Where(a => a.Name != "Singles" && a.Tracks.Any(t => t.ArtistKey == artist.Key)).OrderByDescending(a => a.Year).ToList();
                     break;
                 case "playlist":
                     playlist = lib.Playlists.FirstOrDefault(p => p.Id == Route.Id);
                     src = playlist == null ? new List<Track>() : playlist.Items.Select(lib.Get).Where(t => t != null);
                     break;
                 case "favorites": src = lib.Tracks.Where(t => t.Fav); break;
+                case "mix":
+                    mix = Mixes.Find(lib, t => shell.Sound?.Quick(t).bpm ?? 0, Route.Key);
+                    src = mix?.Songs ?? new List<Track>();
+                    break;
                 case "era": src = lib.Tracks.Where(t => string.Equals(t.Era, Route.Key, StringComparison.CurrentCultureIgnoreCase)).OrderBy(t => t.Album, StringComparer.CurrentCultureIgnoreCase).ThenBy(t => t.TrackNo).ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase); break;
                 case "history":
                     {
@@ -366,7 +371,7 @@ namespace Aura
         {
             float pad = Theme.F(28), y = Theme.F(8);
             Track coverTrack = album?.Cover ?? artist?.Cover;
-            bool big = kind == "album" || kind == "artist" || kind == "playlist" || kind == "favorites" || kind == "era";
+            bool big = kind == "album" || kind == "artist" || kind == "playlist" || kind == "favorites" || kind == "era" || kind == "mix";
             string eyebrow = "", title = "", meta = "";
             double total = rows.Sum(t => t.Duration);
             switch (kind)
@@ -380,6 +385,7 @@ namespace Aura
                 case "era": eyebrow = "ERA"; title = Route.Key; meta = Theme.Count(rows.Count, "song") + (total > 0 ? ", " + Theme.Long(total) : ""); break;
                 case "history": title = "History"; meta = rows.Count == 0 ? "" : "The songs you played, newest first"; break;
                 case "smart": eyebrow = "SMART PLAYLIST"; title = Sidebar.Smart.FirstOrDefault(x => x.key == Route.Key).name ?? "Playlist"; meta = Theme.Count(rows.Count, "song") + (Route.Key == "rated" ? "  ·  songs you rated 4 or 5 stars" : "  ·  updates by itself"); break;
+                case "mix": eyebrow = "MADE FOR YOU"; title = mix?.Name ?? "Mix"; meta = (mix?.Blurb ?? "This mix is gone for today") + "  ·  " + Theme.Count(rows.Count, "song") + (total > 0 ? ", " + Theme.Long(total) : ""); break;
                 case "favorites": eyebrow = "PLAYLIST"; title = "Favorites"; meta = Theme.Count(rows.Count, "song") + (total > 0 ? ", " + Theme.Long(total) : ""); break;
                 case "queue": title = "Up next"; meta = rows.Count == 0 ? "" : Theme.Count(rows.Count, "song") + ", " + Theme.Long(total); break;
                 case "album":
@@ -407,7 +413,7 @@ namespace Aura
             // a wash of the header art's color behind the top of the page
             if (big)
             {
-                var c = HeaderColor(coverTrack);
+                var c = kind == "mix" && mix != null ? mix.A : HeaderColor(coverTrack);
                 using (var b = new LinearGradientBrush(new RectangleF(0, -Offset - 1, Width, headH + Theme.F(120) + Offset + 2), Theme.Alpha(c, 90), Theme.Alpha(c, 0), 90f))
                     { b.WrapMode = WrapMode.TileFlipXY; g.FillRectangle(b, 0, -Offset, Width, headH + Theme.F(120) + Offset); }
             }
@@ -464,11 +470,12 @@ namespace Aura
                         if (MessageBox.Show(FindForm(), "Delete the playlist \"" + p.Name + "\"? The songs stay in your library.", "Delete playlist", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                         { shell.Lib.DeletePlaylist(p); shell.Go(new Route("home")); }
                     }, icon: "trash").Right + Theme.F(10);
+                    bx = Pill(g, "export", bx, py, "Export", () => (shell as MainForm)?.ExportPlaylistFile(p.Name, p.Items), icon: "download", tip: "Save as an .m3u file other players can open").Right + Theme.F(10);
                 }
                 if (kind == "queue" && rows.Count > 0) bx = Pill(g, "clr", bx, py, "Clear up next", () => shell.Player.ClearUpNext(), icon: "close").Right + Theme.F(10);
                 if (kind == "queue") bx = Pill(g, "radio", bx, py, shell.Prefs.Radio ? "Radio on" : "Radio off", () => { shell.Prefs.Radio = !shell.Prefs.Radio; shell.Player.Radio = shell.Prefs.Radio; shell.Prefs.Save(); shell.Toast(shell.Prefs.Radio ? "Radio on — when Up next runs out, AURA keeps going with songs like the last one" : "Radio off"); Invalidate(); }, shell.Prefs.Radio, "radio", 36, "Keep playing similar songs when Up next runs out").Right + Theme.F(10);
                 if (kind == "history" && rows.Count > 0) bx = Pill(g, "clrh", bx, py, "Clear history", () => { if (MessageBox.Show(FindForm(), "Clear your listening history? Play counts stay.", "History", MessageBoxButtons.OKCancel) == DialogResult.OK) shell.Lib.ClearHistory(); }, icon: "close").Right + Theme.F(10);
-                if ((kind == "era" || kind == "smart") && rows.Count > 0)
+                if ((kind == "era" || kind == "smart" || kind == "mix") && rows.Count > 0)
                 {
                     var ids2 = Ids; var name = title;
                     bx = Pill(g, "savepl", bx, py, "Save as playlist", () => { var p = shell.Lib.CreatePlaylist(name, ids2); shell.Toast("Saved as the playlist " + p.Name); }, icon: "plus").Right + Theme.F(10);
@@ -604,6 +611,7 @@ namespace Aura
                 if (circle) using (var b = new SolidBrush(Theme.Alpha(Color.Black, 26))) g.FillEllipse(b, sr);
                 else Theme.Fill(g, Theme.Alpha(Color.Black, 26), sr, Theme.F(12) + i * 2);
             }
+            if (kind == "mix" && mix != null) { Mixes.DrawCover(g, mix, r, Theme.F(10), true); return; }
             if (kind == "favorites")
             {
                 using (var p = Theme.Round(r, Theme.F(10)))

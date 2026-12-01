@@ -105,7 +105,13 @@ namespace Aura
             using (var pen = new Pen(Theme.Hair)) g.DrawLine(pen, Theme.F(24), y, Width - Theme.F(24), y);
             y += Theme.F(16);
             Theme.Write(g, "PLAYLISTS", Theme.Font(11.5f, FontStyle.Regular, true), Theme.Faint, new RectangleF(Theme.F(26), y, Theme.F(150), Theme.F(26)));
-            IconButton(g, "newpl", new RectangleF(Width - Theme.F(52), y - Theme.F(2), Theme.F(30), Theme.F(30)), "plus", () => shell.NewPlaylist(), "New playlist");
+            IconButton(g, "newpl", new RectangleF(Width - Theme.F(52), y - Theme.F(2), Theme.F(30), Theme.F(30)), "plus", () =>
+            {
+                var m = Menus.New();
+                m.Items.Add(Menus.Item("New playlist…", () => shell.NewPlaylist()));
+                m.Items.Add(Menus.Item("Import a playlist file (.m3u)…", () => (shell as MainForm)?.ImportPlaylistFile()));
+                m.Show(PointToScreen(new Point(Width - Theme.P(52), (int)(y + Theme.F(30)))));
+            }, "New or import a playlist");
             y += Theme.F(34);
             foreach (var (key, name) in Smart)
             {

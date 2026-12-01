@@ -48,8 +48,8 @@ namespace Aura
                         case "year": f = cmp != null ? (Func<Track, bool>)(t => double.TryParse(t.Year.Length >= 4 ? t.Year.Substring(0, 4) : t.Year, out var y) && cmp(y)) : t => t.Year.Contains(val); break;
                         case "rating": if (cmp != null) f = t => cmp(t.Rating); break;
                         case "plays": if (cmp != null) f = t => cmp(t.Plays); break;
-                        case "bpm": if (cmp != null) f = t => { var b = sound?.Get(t)?.Bpm ?? 0; return b > 0 && cmp(b); }; break;
-                        case "key": f = t => { var k = sound?.Get(t)?.Key ?? ""; return k.ToLowerInvariant().Contains(val) || KeyInfo.Camelot(k).ToLowerInvariant() == val; }; break;
+                        case "bpm": if (cmp != null) f = t => { var b = sound?.Quick(t).bpm ?? 0; return b > 0 && cmp(b); }; break;
+                        case "key": f = t => { var k = sound?.Quick(t).key ?? ""; return k.ToLowerInvariant().Contains(val) || KeyInfo.Camelot(k).ToLowerInvariant() == val; }; break;
                         case "kbps": case "bitrate": if (cmp != null) f = t => cmp(Duplicates.Kbps(t)); break;
                         case "prod": case "producer": case "info": case "notes": f = t => lib.InfoOf(t).ToLowerInvariant().Contains(val); break;
                         case "song": f = t => Library.VersionKey(t).StartsWith(LyricsOnline.Norm(val)); break;
@@ -66,8 +66,8 @@ namespace Aura
                         case "unrated": f = t => t.Rating == 0; break;
                         case "rated": f = t => t.Rating > 0; break;
                         case "fav": case "favorite": case "favorites": f = t => t.Fav; break;
-                        case "versioned": f = t => lib.VersionsOf(t).Count > 1; break;
-                        case "unversioned": f = t => lib.VersionsOf(t).Count <= 1; break;
+                        case "versioned": { var vc = lib.VersionCounts(); f = t => vc.TryGetValue(Library.VersionKey(t), out var n) && n > 1; break; }
+                        case "unversioned": { var vc = lib.VersionCounts(); f = t => !(vc.TryGetValue(Library.VersionKey(t), out var n) && n > 1); break; }
                         case "notmp3": f = t => !string.Equals(Path.GetExtension(t.Path), ".mp3", StringComparison.OrdinalIgnoreCase); break;
                         case "noera": f = t => t.Era.Length == 0; break;
                         case "unplayed": case "neverplayed": f = t => t.Plays == 0; break;

@@ -184,6 +184,7 @@ namespace Aura
         public static readonly StringFormat Right = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Far };
         public static readonly StringFormat Center = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Center };
         public static readonly StringFormat Wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord };
+        public static readonly StringFormat BottomLeft = new StringFormat { Trimming = StringTrimming.EllipsisWord, LineAlignment = StringAlignment.Far };
         public static readonly StringFormat TopLeft = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip | StringFormatFlags.MeasureTrailingSpaces };
 
         public static void Setup(Graphics g)

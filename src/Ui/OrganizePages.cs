@@ -239,7 +239,8 @@ namespace Aura
             int plays = counts.Values.Sum();
             double secs = counts.Sum(kv => (lib.Get(kv.Key)?.Duration ?? 0) * kv.Value);
             var topSongs = counts.Where(kv => lib.Get(kv.Key) != null).OrderByDescending(kv => kv.Value).Take(10).Select(kv => (t: lib.Get(kv.Key), n: kv.Value)).ToList();
-            var topArtists = counts.Where(kv => lib.Get(kv.Key) != null).GroupBy(kv => lib.Get(kv.Key).MainArtist).Select(x => (name: x.Key, n: x.Sum(kv => kv.Value), cover: lib.Get(x.First().Key))).OrderByDescending(x => x.n).Take(6).ToList();
+            var topArtists = counts.Where(kv => lib.Get(kv.Key) != null).GroupBy(kv => lib.Get(kv.Key).ArtistKey)
+                .Select(x => (name: Library.BestSpelling(x.GroupBy(kv => lib.Get(kv.Key).MainArtist).ToDictionary(s => s.Key, s => s.Count())), n: x.Sum(kv => kv.Value), cover: lib.Get(x.OrderByDescending(kv => lib.Get(kv.Key).HasArt).First().Key))).OrderByDescending(x => x.n).Take(6).ToList();
 
             // cards
             int cols = 4; float gap = Theme.F(14), cw = (Width - pad * 2 - gap * (cols - 1)) / cols, ch = Theme.F(96);

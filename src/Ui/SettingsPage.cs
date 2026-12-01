@@ -269,6 +269,7 @@ namespace Aura
                     try { System.IO.File.WriteAllText(System.IO.Path.Combine(App.DataDir, "performance.txt"), rep); } catch { }
                 }, false, null, 32);
                 Pill(g, "whatsnew", x + cw - Theme.F(52) - PillWidth(g, "Copy report") - PillWidth(g, "What's new"), py - Theme.F(4), "What's new", () => mf2?.WhatsNew(), false, null, 32, "What changed in this version");
+                Pill(g, "keys", x + cw - Theme.F(60) - PillWidth(g, "Copy report") - PillWidth(g, "What's new") - PillWidth(g, "Shortcuts"), py - Theme.F(4), "Shortcuts", () => mf2?.ShowKeys(), false, null, 32, "Keyboard shortcuts (?)");
                 py += Theme.F(34);
                 Toggle(g, "lite", x, py, cw - Theme.F(44), "Performance mode — no effects, fewer frames, background work waits (P)", shell.Prefs.Lite, () => mf2?.TogglePerformance());
                 py += Theme.F(46);

@@ -67,7 +67,8 @@ namespace Aura
                 n = n.Trim();
                 if (n.Length < 2 || n.Equals("Unknown artist", StringComparison.OrdinalIgnoreCase) || !seen.Add(n)) return;
                 var key = n.ToLowerInvariant();
-                var pic = lib.Tracks.Where(x => x.MainArtist.Equals(n, StringComparison.OrdinalIgnoreCase)).OrderByDescending(x => x.HasArt).ThenByDescending(x => x.Plays).FirstOrDefault();
+                var nk = Library.ArtistKeyOf(n);
+                var pic = lib.Tracks.Where(x => x.ArtistKey == nk).OrderByDescending(x => x.HasArt).ThenByDescending(x => x.Plays).FirstOrDefault();
                 a.Artists.Add(new Person { Name = n, Role = role, Pic = pic, Key = pic != null ? key : null });
             }
             if (t.Artist.Length > 0 || t.AlbumArtist.Length > 0) Person(main, "Main artist");

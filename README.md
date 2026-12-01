@@ -4,12 +4,19 @@
   AIFF straight from your folders (tags, covers and song lengths). Notices new,
   changed and deleted songs by itself.
 - **Home** — Shuffle everything, quick picks (Favorites, playlists, albums),
-  Jump back in, Recently added, On repeat, New songs, Your artists.
+  Made for you, Jump back in, Recently added, On repeat, New songs, Your artists.
+- **Made for you** — mixes AURA makes from how you listen: a Daily Mix (your
+  favorites and songs like them, new every day), Never played, High energy,
+  Laid back, Deep cuts and Forgotten favorites. One version of each song.
+- **Song radio** — right-click a song → Start song radio (or press R): that
+  song and 40 like it (same artist, album, era and tempo, and your favorites).
 - **Songs** — sortable by title, artist, album, date added, length or most
   played; multi-select with Ctrl and Shift; right-click for everything.
 - **Artists and Albums** — cover grids, and pages for each with their songs.
+  An artist spelled two ways (Juice WRLD, JuiceWRLD) is one artist.
 - **Playlists** — make, rename, delete, add songs from any right-click menu,
-  drag songs to reorder.
+  drag songs to reorder. Export one as an .m3u8 file, or import .m3u files
+  from other players (the + next to Playlists).
 - **Favorites** — the heart on any song.
 - **Up next** — Play next, Add to up next, drag to reorder, remove, clear.
 - **Search** — songs, artists and albums, including file names — and a line
@@ -184,6 +191,8 @@ Not here yet: an equalizer.
 | M or Ctrl+M | mini player |
 | Ctrl+K | quick search |
 | P or Ctrl+P | performance mode |
+| R | song radio from the song that's playing |
+| ? | all the keyboard shortcuts |
 | H (full screen) | hide or show the buttons |
 | Q | Up next |
 | F | favorite the song that's playing |

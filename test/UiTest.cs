@@ -53,6 +53,7 @@ namespace Aura
             else if (script == "sound") SoundScript();
             else if (script == "more") MoreScript();
             else if (script == "idle") IdleScript();
+            else if (script == "tour") TourScript();
             int i = 0; DateTime started = DateTime.Now; bool begun = false;
             var t = new Timer { Interval = 150 };
             t.Tick += (s, e) =>
@@ -952,6 +953,133 @@ namespace Aura
         }
 
         // how much processor and memory AURA uses while it sits there playing (Now Playing, full screen, a list)
+        // a walk through every page with a real-sized library: how long each takes to open, and a picture of it
+        static void TourScript()
+        {
+            var sw = new System.Diagnostics.Stopwatch();
+            Step("scan", () => !L.Scan.Running && L.Tracks.Count > 0 && Pause(4));
+            Step("start", () => { Console.WriteLine("  songs " + L.Tracks.Count + ", started in " + (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalSeconds.ToString("0.0") + " s"); return true; });
+            var pages = new[] { "home", "songs", "artists", "albums", "now", "stats", "history", "settings", "favorites", "missing", "versions" };
+            foreach (var pg in pages)
+            {
+                var name = pg;
+                Step("go " + name, () =>
+                {
+                    sw.Restart(); F.Go(new Route(name)); F.Refresh(); Application.DoEvents(); sw.Stop();
+                    Console.WriteLine("  " + name.PadRight(10) + " opened in " + sw.ElapsedMilliseconds + " ms");
+                    return true;
+                });
+                Step("shot " + name, () =>
+                {
+                    if (!Pause(6)) return false;
+                    sw.Restart(); for (int k = 0; k < 10; k++) F.Page.Refresh(); sw.Stop();
+                    Console.WriteLine("  " + name.PadRight(10) + " draws in " + (sw.ElapsedMilliseconds / 10.0).ToString("0.0") + " ms");
+                    Shot("tour_" + name); return true;
+                });
+                if (name == "home")
+                    Step("play", () => { P.PlayList(L.Tracks.OrderByDescending(t => t.Plays).Select(t => t.Id).ToList(), 0); return Pause(8); });
+            }
+            Step("mixes", () =>
+            {
+                var ms = Mixes.Today(L, t => F.Sound.Quick(t).bpm);
+                foreach (var m in ms) Console.WriteLine("  mix " + m.Name + ": " + m.Songs.Count + " songs, " + m.Songs.Select(Library.VersionKey).Distinct().Count() + " different, first " + string.Join(" / ", m.Songs.Take(4).Select(t => t.Name)));
+                Ok(ms.Count >= 3, "at least 3 mixes (" + ms.Count + ")");
+                Ok(ms.All(m => m.Songs.Select(Library.VersionKey).Distinct().Count() == m.Songs.Count), "no mix has two versions of the same song");
+                var again = Mixes.Make(L.Tracks, t => F.Sound.Quick(t).bpm, DateTime.Today, Library.Now);
+                Ok(again.Select(m => string.Join(",", m.Songs.Select(t => t.Id))).SequenceEqual(ms.Select(m => string.Join(",", m.Songs.Select(t => t.Id)))), "the mixes are the same all day");
+                var tomorrow = Mixes.Make(L.Tracks, t => F.Sound.Quick(t).bpm, DateTime.Today.AddDays(1), Library.Now);
+                Ok(tomorrow.Count > 0 && tomorrow[0].Songs.Select(t => t.Id).Except(ms[0].Songs.Select(t => t.Id)).Count() > 10, "and different tomorrow");
+                sw.Restart(); F.Go(new Route("mix", ms[0].Key)); F.Refresh(); sw.Stop(); Console.WriteLine("  mix page opened in " + sw.ElapsedMilliseconds + " ms");
+                return true;
+            });
+            Step("artists, radio, playlist files", () =>
+            {
+                var arts = L.Artists();
+                var juice = arts.Where(a => a.Key == "juicewrld").ToList();
+                Ok(juice.Count == 1 && juice[0].Name == "Juice WRLD", "\"Juice WRLD\" and \"JuiceWRLD\" are one artist (" + string.Join(", ", juice.Select(a => a.Name + " " + a.Tracks.Count)) + ")");
+                Ok(!arts.Any(a => a.Name == "JuiceWRLD"), "and \"JuiceWRLD\" isn't listed on its own");
+                Console.WriteLine("  artists: " + arts.Count + ", version groups: " + L.VersionGroups().Count);
+                var seed = L.Tracks.OrderByDescending(t => t.Plays).First();
+                int n = P.StartRadio(new[] { seed });
+                var q = P.Queue.Select(L.Get).ToList();
+                Ok(n == 41 && q[0] == seed && P.Current == seed, "song radio starts with the song and adds 40 more (" + n + ")");
+                Ok(q.Select(Library.VersionKey).Distinct().Count() == q.Count, "one version of each song in the radio");
+                Console.WriteLine("  radio from " + seed.Name + ": " + string.Join(" / ", q.Skip(1).Take(6).Select(t => t.Name)));
+                var mix = Mixes.Today(L, t => F.Sound.Quick(t).bpm)[0];
+                var file = Path.Combine(outDir, "Daily Mix.m3u8");
+                M3u.Write(file, mix.Songs);
+                var back = M3u.Read(file, L);
+                Ok(back.total == mix.Songs.Count && back.ids.SequenceEqual(mix.Songs.Select(t => t.Id)), "a playlist file saves and reads back the same songs (" + back.ids.Count + "/" + back.total + ")");
+                File.WriteAllLines(Path.Combine(outDir, "other.m3u"), new[] { "#EXTM3U", "#EXTINF:100,x", "C:\\Users\\someone\\Music\\" + Path.GetFileName(mix.Songs[1].Path), "nothere.mp3" });
+                var other = M3u.Read(Path.Combine(outDir, "other.m3u"), L);
+                Ok(other.total == 2 && other.ids.Count == 1 && other.ids[0] == mix.Songs[1].Id, "a playlist from another PC finds songs by file name (" + other.ids.Count + "/" + other.total + ")");
+                return true;
+            });
+            Step("mix shot", () => { if (!Pause(6)) return false; Shot("tour_mix"); return true; });
+            Step("home again", () => { F.Go(new Route("home")); return Pause(6); });
+            Step("home hover", () =>
+            {
+                if (F.Page is Canvas c) { sw.Restart(); for (int k = 0; k < 10; k++) c.Refresh(); sw.Stop(); Console.WriteLine("  home redraws in " + (sw.ElapsedMilliseconds / 10.0).ToString("0.0") + " ms"); c.ScrollTo(Theme.F(330), false); c.Refresh(); }
+                return Pause(4);
+            });
+            Step("home mixes shot", () => { Shot("tour_home_mixes"); return true; });
+            Step("scroll songs", () =>
+            {
+                F.Go(new Route("songs")); Application.DoEvents();
+                if (F.Page is Canvas c) { sw.Restart(); for (int i = 0; i < 40; i++) { c.ScrollTo(c.Offset + 120); c.Refresh(); } sw.Stop(); Console.WriteLine("  40 scroll steps on Songs: " + sw.ElapsedMilliseconds + " ms"); }
+                return true;
+            });
+            Step("search", () => { sw.Restart(); F.Go(new Route("search", "lucid")); F.Refresh(); sw.Stop(); Console.WriteLine("  search opened in " + sw.ElapsedMilliseconds + " ms"); return Pause(4); });
+            Step("search shot", () => { Shot("tour_search"); return true; });
+            // every other kind of page, the shortcuts window and the mini player: nothing may fail to draw
+            var more = new List<Route>();
+            Step("more pages", () =>
+            {
+                var ar = L.Artists().OrderByDescending(a => a.Tracks.Count).First();
+                var al = L.Albums().OrderByDescending(a => a.Tracks.Count).First();
+                more.Add(new Route("artist", "JuiceWRLD")); more.Add(new Route("artist", ar.Key)); more.Add(new Route("album", al.Key)); more.Add(new Route("queue"));
+                more.Add(new Route("search", "bpm:>140")); more.Add(new Route("search", "versioned")); more.Add(new Route("search", "key:5A"));
+                foreach (var m in Mixes.Today(L, t => F.Sound.Quick(t).bpm)) more.Add(new Route("mix", m.Key));
+                more.Add(new Route("mix", "nothere")); more.Add(new Route("eras")); more.Add(new Route("duplicates"));
+                var pl = L.CreatePlaylist("Tour list", L.Tracks.Take(5).Select(t => t.Id).ToList()); more.Add(new Route("playlist", "", pl.Id));
+                return true;
+            });
+            for (int i = 0; i < 16; i++)
+            {
+                int k = i;
+                Step("more page " + k, () =>
+                {
+                    if (k >= more.Count) return true;
+                    sw.Restart(); F.Go(more[k]); F.Refresh(); sw.Stop();
+                    Console.WriteLine("  " + (more[k].Kind + " " + more[k].Key).PadRight(24) + " opened in " + sw.ElapsedMilliseconds + " ms" + (F.Page is TrackPage tp ? ", " + tp.RowCount + " songs" : ""));
+                    if (k == 0) Ok(F.Page is TrackPage tp0 && tp0.RowCount > 1900, "the artist page for \"JuiceWRLD\" opens Juice WRLD with every song");
+                    if (more[k].Kind == "search" && more[k].Key.StartsWith("bpm")) Shot("tour_search_bpm");
+                    if (more[k].Kind == "playlist") Shot("tour_playlist");
+                    return true;
+                });
+            }
+            KeysForm kf = null;
+            Step("keys", () => { kf = new KeysForm { StartPosition = FormStartPosition.Manual, Location = new Point(F.Left + 300, F.Top + 20) }; kf.Show(F); return true; });
+            Step("keys shot", () =>
+            {
+                if (!Pause(6)) return false;
+                kf.Refresh();
+                try { using (var b = new Bitmap(kf.Width, kf.Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(kf.Location, Point.Empty, b.Size); b.Save(Path.Combine(outDir, "tour_keys.png")); } } catch (Exception e) { Console.WriteLine("keys shot: " + e.Message); }
+                kf.Close(); return true;
+            });
+            Step("mini", () => { F.ToggleMini(); return Pause(6); });
+            Step("mini off", () => { F.ToggleMini(); return Pause(3); });
+            Step("full", () => { F.FullScreenLyrics(); return Pause(20); });
+            Step("full off", () => { F.FullScreenLyrics(); return Pause(4); });
+            Step("no drawing errors", () =>
+            {
+                var log = File.Exists(Path.Combine(App.DataDir, "error.log")) ? File.ReadAllText(Path.Combine(App.DataDir, "error.log")) : "";
+                var bad = log.Split('\n').Where(l => l.Contains("draw ") || l.Contains("crash")).ToList();
+                Ok(bad.Count == 0, "no page failed to draw (" + bad.Count + ")" + (bad.Count > 0 ? "\n" + string.Join("\n", bad.Take(5)) : ""));
+                return true;
+            });
+        }
+
         static void IdleScript()
         {
             var proc = System.Diagnostics.Process.GetCurrentProcess();

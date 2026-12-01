@@ -275,3 +275,84 @@ namespace Aura
         }
     }
 }
+
+namespace Aura
+{
+    // playlist files (.m3u / .m3u8) that other players can open, and that AURA can bring in
+    static class M3u
+    {
+        public static void Write(string path, IEnumerable<Track> tracks)
+        {
+            var sb = new System.Text.StringBuilder("#EXTM3U\r\n");
+            foreach (var t in tracks)
+            {
+                sb.Append("#EXTINF:").Append((int)Math.Round(t.Duration)).Append(',').Append(t.Artist.Length > 0 ? t.Artist + " - " : "").Append(t.Name).Append("\r\n");
+                sb.Append(t.Path).Append("\r\n");
+            }
+            // .m3u8 is always UTF-8; a plain .m3u gets the UTF-8 mark so names with accents survive
+            bool eight = path.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
+            System.IO.File.WriteAllText(path, sb.ToString(), new System.Text.UTF8Encoding(!eight));
+        }
+
+        // the songs of a playlist file that are in the library: by their full path, else by file name
+        public static (List<long> ids, int total) Read(string path, Library lib)
+        {
+            var dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path)) ?? "";
+            var byPath = new Dictionary<string, Track>(StringComparer.OrdinalIgnoreCase);
+            var byName = new Dictionary<string, Track>(StringComparer.OrdinalIgnoreCase);
+            foreach (var t in lib.Tracks)
+            {
+                byPath[Norm(t.Path)] = t;
+                var n = System.IO.Path.GetFileName(t.Path);
+                if (!byName.ContainsKey(n)) byName[n] = t;
+            }
+            var ids = new List<long>(); int total = 0;
+            foreach (var raw in System.IO.File.ReadAllLines(path))
+            {
+                var line = raw.Trim().TrimStart('﻿');
+                if (line.Length == 0 || line.StartsWith("#")) continue;
+                total++;
+                string full = line;
+                if (line.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) try { full = new Uri(line).LocalPath; } catch { }
+                else if (!System.IO.Path.IsPathRooted(line.Replace('\\', System.IO.Path.DirectorySeparatorChar))) try { full = System.IO.Path.Combine(dir, line); } catch { }
+                if (byPath.TryGetValue(Norm(full), out var t) || byName.TryGetValue(Name(line), out t)) ids.Add(t.Id);
+            }
+            return (ids, total);
+        }
+
+        static string Norm(string p) { try { return System.IO.Path.GetFullPath(p.Replace('\\', System.IO.Path.DirectorySeparatorChar)).TrimEnd(System.IO.Path.DirectorySeparatorChar); } catch { return p; } }
+        static string Name(string p) { int i = Math.Max(p.LastIndexOf('\\'), p.LastIndexOf('/')); return i >= 0 ? p.Substring(i + 1) : p; }
+    }
+
+    partial class MainForm
+    {
+        public void ExportPlaylistFile(string name, IList<long> ids)
+        {
+            var bad = System.IO.Path.GetInvalidFileNameChars();
+            var safe = new string(name.Select(c => bad.Contains(c) ? '_' : c).ToArray()).Trim();
+            using (var d = new SaveFileDialog { Title = "Export playlist", Filter = "Playlist (*.m3u8)|*.m3u8|Playlist for older players (*.m3u)|*.m3u", FileName = (safe.Length > 0 ? safe : "Playlist") + ".m3u8" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                try { M3u.Write(d.FileName, ids.Select(Lib.Get).Where(t => t != null)); Toast("Saved " + System.IO.Path.GetFileName(d.FileName)); }
+                catch (Exception e) { Toast("Couldn't save the playlist: " + e.Message); }
+            }
+        }
+
+        public void ImportPlaylistFile()
+        {
+            using (var d = new OpenFileDialog { Title = "Import a playlist", Filter = "Playlists (*.m3u;*.m3u8)|*.m3u;*.m3u8|All files|*.*" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    var (ids, total) = M3u.Read(d.FileName, Lib);
+                    if (ids.Count == 0) { Toast(total == 0 ? "That playlist is empty" : "None of its " + Theme.Count(total, "song") + " are in your library"); return; }
+                    var p = Lib.CreatePlaylist(System.IO.Path.GetFileNameWithoutExtension(d.FileName), ids);
+                    Go(new Route("playlist", "", p.Id));
+                    Toast(ids.Count == total ? "Imported " + Theme.Count(ids.Count, "song") : "Imported " + ids.Count + " of " + total + " songs — the others aren't in your library");
+                }
+                catch (Exception e) { Toast("Couldn't read the playlist: " + e.Message); }
+            }
+        }
+    }
+}

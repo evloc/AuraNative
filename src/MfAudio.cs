@@ -165,8 +165,10 @@ namespace Aura
             var list = new List<string>();
             bool plain = path.All(c => c < 128);
             if (!plain && Win.ShortPath(path) is string sp && sp.All(c => c < 128)) list.Add(new Uri(sp).AbsoluteUri);
-            try { list.Add(new Uri(path).AbsoluteUri); } catch { }
+            // the plain path before the web address: on some PCs the web address of "Life’s a Mess.mp3"
+            // opened, then failed a moment later, and only the plain path played
             if (!plain) list.Add(path);
+            try { list.Add(new Uri(path).AbsoluteUri); } catch { }
             return list.Distinct().ToList();
         }
 

@@ -615,6 +615,26 @@ namespace Aura
             lock (gate) { done.Add(t.Id); cache.Remove(t.Id); }
         }
 
+        // tempo and key without loading the waveform and the fingerprint: for going over many songs at once
+        // (radio, search, mixes). Kept for a minute, and again whenever another song has been listened to.
+        Dictionary<long, (double bpm, string key)> quick; int quickAt, quickDone = -1;
+        public (double bpm, string key) Quick(Track t)
+        {
+            if (t == null) return (0, "");
+            Dictionary<long, (double, string)> q;
+            lock (gate)
+            {
+                int n = done.Count;
+                if (quick == null || quickDone != n || unchecked(Environment.TickCount - quickAt) > 60000)
+                {
+                    try { quick = Summary(); } catch { quick = quick ?? new Dictionary<long, (double, string)>(); }
+                    quickAt = Environment.TickCount; quickDone = n;
+                }
+                q = quick;
+            }
+            return q.TryGetValue(t.Id, out var v) ? v : (0, "");
+        }
+
         // what's known for each song, for lists (bpm, key)
         public Dictionary<long, (double bpm, string key)> Summary()
         {

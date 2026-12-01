@@ -35,7 +35,9 @@ namespace Aura
             }
         }
         public string AlbumName => Album.Length > 0 ? Album : "Singles";
-        public string AlbumKey => (Album.Length > 0 ? Album : "\u0001singles") .ToLowerInvariant() + "\u0002" + MainArtist.ToLowerInvariant();
+        public string AlbumKey => (Album.Length > 0 ? Album : "\u0001singles") .ToLowerInvariant() + "\u0002" + ArtistKey;
+        // the artist, written the same way whatever the spacing, case or dots ("Juice WRLD", "JuiceWRLD", "juice wrld")
+        public string ArtistKey => Library.ArtistKeyOf(MainArtist);
     }
 
     sealed class Playlist
@@ -169,17 +171,34 @@ CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)";
             return d.Values.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
+        public static string ArtistKeyOf(string name)
+        {
+            var low = (name ?? "").ToLowerInvariant();
+            var sb = new System.Text.StringBuilder(low.Length);
+            foreach (var c in low) if (char.IsLetterOrDigit(c)) sb.Append(c);
+            return sb.Length > 0 ? sb.ToString() : low.Trim();
+        }
+
+        // one artist however their name is spelled across songs; shown with the spelling most songs use
         public List<Artist> Artists()
         {
             var d = new Dictionary<string, Artist>();
+            var spellings = new Dictionary<string, Dictionary<string, int>>();
             foreach (var t in Tracks)
             {
-                var key = t.MainArtist.ToLowerInvariant();
-                if (!d.TryGetValue(key, out var a)) d[key] = a = new Artist { Key = key, Name = t.MainArtist };
+                var name = t.MainArtist;
+                var key = ArtistKeyOf(name);
+                if (!d.TryGetValue(key, out var a)) { d[key] = a = new Artist { Key = key, Name = name }; spellings[key] = new Dictionary<string, int>(); }
                 a.Tracks.Add(t);
+                var sp = spellings[key]; sp.TryGetValue(name, out int n); sp[name] = n + 1;
             }
+            foreach (var a in d.Values) a.Name = BestSpelling(spellings[a.Key]);
             return d.Values.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
+
+        // the spelling most songs use; on a tie, the one with spaces ("Juice WRLD" over "JuiceWRLD")
+        public static string BestSpelling(Dictionary<string, int> counts) =>
+            counts.OrderByDescending(kv => kv.Value).ThenByDescending(kv => kv.Key.Count(c => c == ' ')).ThenBy(kv => kv.Key, StringComparer.Ordinal).First().Key;
 
         // ---------- scanning ----------
         public static bool IsAudio(string path) => Tags.Extensions.Contains(System.IO.Path.GetExtension(path).ToLowerInvariant());
@@ -383,11 +402,25 @@ CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)";
         }
 
         // versions of the same song: same cleaned-up title and main artist
+        // a song's version key is worked out once (it takes several text patterns) and kept until its title,
+        // artist or file changes; Now Playing asks for it on every frame
+        static readonly Dictionary<long, (string src, string key)> vkeys = new Dictionary<long, (string, string)>();
+        // the artist part of a version key: "Juice WRLD" and "JuiceWRLD" are the same artist
+        public static string VArtist(string artist) => LyricsOnline.Norm(artist).Replace(" ", "");
+        static string FixKey(string k)
+        {
+            int i = k.LastIndexOf('|');
+            return i < 0 || k.StartsWith("s:") ? k : k.Substring(0, i + 1) + k.Substring(i + 1).Replace(" ", "");
+        }
         public static string VersionKey(Track t)
         {
             if (ManualGroups.TryGetValue(t.Id, out var k)) return k;
+            var src = t.Title + "\u0001" + t.Artist + "\u0001" + t.Path;
+            lock (vkeys) if (vkeys.TryGetValue(t.Id, out var c) && c.src == src) return c.key;
             var title = LyricsOnline.Norm(LyricsOnline.CleanTitle(t.Title.Length > 0 ? t.Title : Path.GetFileNameWithoutExtension(t.Path)));
-            return title.Length == 0 ? "" : title + "|" + LyricsOnline.Norm(t.MainArtist);
+            k = title.Length == 0 ? "" : title + "|" + VArtist(t.MainArtist);
+            lock (vkeys) vkeys[t.Id] = (src, k);
+            return k;
         }
 
         public List<List<Track>> VersionGroups()
@@ -397,11 +430,22 @@ CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)";
                 .OrderBy(g => g[0].Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
+        // how many songs share each version key (keys marked "not versions" left out)
+        public Dictionary<string, int> VersionCounts() =>
+            Tracks.GroupBy(VersionKey).Where(g => g.Key.Length > 0 && !NotVersionKeys.Contains(g.Key)).ToDictionary(g => g.Key, g => g.Count());
+
         public List<Track> VersionsOf(Track t)
         {
             var k = VersionKey(t);
-            return k.Length == 0 || NotVersionKeys.Contains(k) ? new List<Track> { t } : Tracks.Where(x => VersionKey(x) == k).OrderByDescending(x => x.Plays).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            if (k.Length == 0 || NotVersionKeys.Contains(k)) return new List<Track> { t };
+            // the same answer for the same song is reused for a moment (Now Playing asks several times a frame)
+            var now = Environment.TickCount;
+            if (lastVersions.track == t && lastVersions.key == k && unchecked(now - lastVersions.at) < 2000 && lastVersions.tracks == Tracks) return new List<Track>(lastVersions.list);
+            var list = Tracks.Where(x => VersionKey(x) == k).OrderByDescending(x => x.Plays).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            lastVersions = (t, k, now, Tracks, list);
+            return new List<Track>(list);
         }
+        (Track track, string key, int at, List<Track> tracks, List<Track> list) lastVersions;
 
         // ---------- favorites, plays ----------
         public void SetFav(Track t, bool on)

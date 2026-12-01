@@ -29,9 +29,9 @@ CREATE TABLE IF NOT EXISTS version_groups (track_id INTEGER PRIMARY KEY, song TE
             foreach (var r in Db.Rows("SELECT track_id,stars FROM ratings"))
                 if (by.TryGetValue(Conv.L(r[0]), out var t)) t.Rating = (int)Conv.L(r[1]);
             var mg = new Dictionary<long, string>();
-            foreach (var r in Db.Rows("SELECT track_id,song FROM version_groups")) mg[Conv.L(r[0])] = Conv.S(r[1]);
+            foreach (var r in Db.Rows("SELECT track_id,song FROM version_groups")) mg[Conv.L(r[0])] = FixKey(Conv.S(r[1]));
             ManualGroups = mg;
-            NotVersionKeys = new HashSet<string>(Db.Rows("SELECT key FROM not_versions").Select(r => Conv.S(r[0])));
+            NotVersionKeys = new HashSet<string>(Db.Rows("SELECT key FROM not_versions").Select(r => FixKey(Conv.S(r[0]))));
             foreach (var r in Db.Rows("SELECT track_id,era FROM eras"))
                 if (by.TryGetValue(Conv.L(r[0]), out var t)) t.Era = Conv.S(r[1]);
         }
@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS version_groups (track_id INTEGER PRIMARY KEY, song TE
         {
             var list = tracks.ToList();
             if (list.Count == 0) return;
-            string key = LyricsOnline.Norm(song) + "|" + LyricsOnline.Norm(list[0].MainArtist);
+            string key = LyricsOnline.Norm(song) + "|" + VArtist(list[0].MainArtist);
             Db.Tx(() => { foreach (var t in list) Db.Exec("INSERT OR REPLACE INTO version_groups (track_id,song,label) VALUES (?,?,'')", t.Id, key); });
             foreach (var t in list) ManualGroups[t.Id] = key;
             RaiseChanged();

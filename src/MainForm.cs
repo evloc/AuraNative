@@ -595,6 +595,11 @@ namespace Aura
             m.Items.Add(Menus.Item("Play" + what, () => Player.PlayList(ids)));
             m.Items.Add(Menus.Item("Play next", () => { Player.PlayNext(ids); Toast(one != null ? "Playing next: " + one.Name : "Playing " + tracks.Count + " songs next"); }));
             m.Items.Add(Menus.Item("Add to up next", () => { Player.AddToQueue(ids); Toast(one != null ? "Added to up next: " + one.Name : "Added " + tracks.Count + " songs to up next"); }));
+            m.Items.Add(Menus.Item(one != null ? "Start song radio" : "Start radio from these songs", () =>
+            {
+                int n = Player.StartRadio(tracks);
+                Toast(n <= tracks.Count ? "Not enough other songs for a radio" : "Radio: " + (one != null ? one.Name : tracks.Count + " songs") + " and " + (n - tracks.Count) + " songs like " + (one != null ? "it" : "them"));
+            }));
             m.Items.Add(new ToolStripSeparator());
             var add = Menus.Item("Add to playlist", null);
             Menus.Sub(add);
@@ -649,7 +654,7 @@ namespace Aura
                 var versions = Lib.VersionsOf(one);
                 if (versions.Count > 1) m.Items.Add(Menus.Item("Versions (" + versions.Count + ")", () => Go(new Route("version", Library.VersionKey(one)))));
                 m.Items.Add(new ToolStripSeparator());
-                m.Items.Add(Menus.Item("Go to artist", () => Go(new Route("artist", one.MainArtist.ToLowerInvariant()))));
+                m.Items.Add(Menus.Item("Go to artist", () => Go(new Route("artist", one.ArtistKey))));
                 if (one.Album.Length > 0) m.Items.Add(Menus.Item("Go to album", () => Go(new Route("album", one.AlbumKey))));
                 m.Items.Add(Menus.Item("Show in folder", () =>
                 {

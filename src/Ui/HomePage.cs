@@ -10,7 +10,51 @@ namespace Aura
     {
         readonly IShell shell;
         public HomePage(IShell shell) { this.shell = shell; }
-        public void Reload() => Invalidate();
+        public void Reload() { model = null; Invalidate(); }
+
+        // what Home shows, worked out once instead of on every frame (moving the mouse redraws the page)
+        sealed class Model
+        {
+            public double Total;
+            public List<long> Recent;
+            public List<(string id, string name, Track cover, Action open, Action play, string icon)> Quick = new List<(string, string, Track, Action, Action, string)>();
+            public List<Track> Played, Top, NewSongs;
+            public List<Album> NewAlbums;
+            public List<Artist> Artists;
+            public List<Mix> Mixes;
+            public List<Track> Tracks; public long Current; public int At;
+        }
+        Model model;
+
+        Model Build()
+        {
+            var lib = shell.Lib;
+            long cur = shell.Player.Current?.Id ?? 0;
+            if (model != null && ReferenceEquals(model.Tracks, lib.Tracks) && model.Current == cur && unchecked(Environment.TickCount - model.At) < 30000) return model;
+            var m = new Model { Tracks = lib.Tracks, Current = cur, At = Environment.TickCount };
+            m.Total = lib.Tracks.Sum(t => t.Duration);
+            m.Recent = lib.Tracks.OrderByDescending(t => t.Added).Take(200).Select(t => t.Id).ToList();
+            var favs = lib.Tracks.Where(t => t.Fav).ToList();
+            if (favs.Count > 0) m.Quick.Add(("q:fav", "Favorites", null, () => shell.Go(new Route("favorites")), () => shell.Player.PlayList(favs.OrderByDescending(t => t.Added).Select(t => t.Id).ToList()), "heart"));
+            foreach (var p in lib.Playlists.OrderByDescending(p => p.Updated).Take(3))
+            {
+                var pp = p;
+                m.Quick.Add(("q:pl" + p.Id, p.Name, p.Items.Select(lib.Get).FirstOrDefault(t => t != null && t.HasArt), () => shell.Go(new Route("playlist", "", pp.Id)), () => shell.Player.PlayList(pp.Items), "playlist"));
+            }
+            var albums = lib.Albums().Where(a => a.Name != "Singles").ToList();
+            foreach (var a in albums.OrderByDescending(a => a.Tracks.Max(t => t.LastPlayed)).Take(6 - Math.Min(6, m.Quick.Count)))
+            {
+                var aa = a;
+                m.Quick.Add(("q:al" + a.Key, a.Name, a.Cover, () => shell.Go(new Route("album", aa.Key)), () => shell.Player.PlayList(aa.Tracks.Select(t => t.Id).ToList()), "album"));
+            }
+            m.Played = lib.RecentlyPlayed(12);
+            m.NewAlbums = albums.OrderByDescending(a => a.Added).Take(12).ToList();
+            m.Top = lib.Tracks.Where(t => t.Plays > 0).OrderByDescending(t => t.Plays).ThenByDescending(t => t.LastPlayed).Take(12).ToList();
+            m.NewSongs = lib.Tracks.OrderByDescending(t => t.Added).Take(12).ToList();
+            m.Artists = lib.Artists().Where(a => a.Name != "Unknown artist").OrderByDescending(a => a.Tracks.Sum(t => t.Plays)).ThenByDescending(a => a.Tracks.Count).Take(12).ToList();
+            try { m.Mixes = Mixes.Today(lib, t => shell.Sound?.Quick(t).bpm ?? 0); } catch (Exception e) { App.Log("mixes: " + e.Message); m.Mixes = new List<Mix>(); }
+            return model = m;
+        }
 
         protected override void Draw(Graphics g, RectangleF view)
         {
@@ -22,14 +66,10 @@ namespace Aura
             int hr = DateTime.Now.Hour;
             string hello = hr < 5 ? "Up late" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
             Theme.Write(g, hello, Theme.Font(34, FontStyle.Bold), Theme.Text, new RectangleF(pad, y + Theme.F(22), Width - pad * 2, Theme.F(48)));
-            double total = lib.Tracks.Sum(t => t.Duration);
-            string meta = lib.Tracks.Count == 0 ? (lib.Scan.Running ? "Looking through your music…" : "Your library is empty") :
-                Theme.Count(lib.Tracks.Count, "song") + "  ·  " + Theme.Long(total);
-            Theme.Write(g, meta, Theme.Font(13.5f), Theme.Sub, new RectangleF(pad, y + Theme.F(70), Width - pad * 2, Theme.F(22)));
-            y += Theme.F(110);
-
             if (lib.Tracks.Count == 0)
             {
+                Theme.Write(g, lib.Scan.Running ? "Looking through your music…" : "Your library is empty", Theme.Font(13.5f), Theme.Sub, new RectangleF(pad, y + Theme.F(70), Width - pad * 2, Theme.F(22)));
+                y += Theme.F(110);
                 if (!lib.Scan.Running)
                 {
                     Theme.Write(g, "Show AURA where your music is. It reads the songs where they are — nothing is moved or copied.", Theme.Font(15), Theme.Sub, new RectangleF(pad, y, Width - pad * 2, Theme.F(50)), Theme.Wrap);
@@ -38,27 +78,19 @@ namespace Aura
                 ContentHeight = y + Theme.F(160);
                 return;
             }
+            var m = Build();
+            Theme.Write(g, Theme.Count(lib.Tracks.Count, "song") + "  ·  " + Theme.Long(m.Total), Theme.Font(13.5f), Theme.Sub, new RectangleF(pad, y + Theme.F(70), Width - pad * 2, Theme.F(22)));
+            y += Theme.F(110);
 
             float bx = Pill(g, "shufall", pad, y, "Shuffle everything", () => shell.Player.ShuffleAll(lib.Tracks.Select(t => t.Id).ToList()), true, "shuffle", 42).Right + Theme.F(12);
-            var recent = lib.Tracks.OrderByDescending(t => t.Added).Take(200).Select(t => t.Id).ToList();
-            Pill(g, "playnew", bx, y, "Play what's new", () => shell.Player.PlayList(recent), false, "play", 42);
+            var recent = m.Recent;
+            bx = Pill(g, "playnew", bx, y, "Play what's new", () => shell.Player.PlayList(recent), false, "play", 42).Right + Theme.F(12);
+            var daily = m.Mixes.FirstOrDefault(x => x.Key == "daily");
+            if (daily != null) Pill(g, "playdaily", bx, y, "Daily Mix", () => shell.Player.PlayList(daily.Songs.Select(t => t.Id).ToList()), false, "radio", 42);
             y += Theme.F(70);
 
             // quick picks: favorites, playlists, recent albums, as wide cards
-            var quick = new List<(string id, string name, Track cover, Action open, Action play, string icon)>();
-            var favs = lib.Tracks.Where(t => t.Fav).ToList();
-            if (favs.Count > 0) quick.Add(("q:fav", "Favorites", null, () => shell.Go(new Route("favorites")), () => shell.Player.PlayList(favs.OrderByDescending(t => t.Added).Select(t => t.Id).ToList()), "heart"));
-            foreach (var p in lib.Playlists.OrderByDescending(p => p.Updated).Take(3))
-            {
-                var pp = p;
-                quick.Add(("q:pl" + p.Id, p.Name, p.Items.Select(lib.Get).FirstOrDefault(t => t != null && t.HasArt), () => shell.Go(new Route("playlist", "", pp.Id)), () => shell.Player.PlayList(pp.Items), "playlist"));
-            }
-            var albums = lib.Albums().Where(a => a.Name != "Singles").ToList();
-            foreach (var a in albums.OrderByDescending(a => a.Tracks.Max(t => t.LastPlayed)).Take(6 - Math.Min(6, quick.Count)))
-            {
-                var aa = a;
-                quick.Add(("q:al" + a.Key, a.Name, a.Cover, () => shell.Go(new Route("album", aa.Key)), () => shell.Player.PlayList(aa.Tracks.Select(t => t.Id).ToList()), "album"));
-            }
+            var quick = m.Quick;
             if (quick.Count > 0)
             {
                 int cols = Width > Theme.F(1100) ? 3 : 2;
@@ -67,6 +99,7 @@ namespace Aura
                 {
                     var q = quick[i];
                     var r = new RectangleF(pad + (i % cols) * (cw + gap), y + (i / cols) * (ch + gap), cw, ch);
+                    if (r.Bottom < view.Top || r.Top > view.Bottom) { AddHit(q.id, r, q.open); continue; }
                     bool hot = HoverStarts(q.id);
                     Theme.Fill(g, hot ? Theme.Surface2 : Theme.Alpha(Theme.Surface, 230), r, Theme.F(8));
                     var ar = new RectangleF(r.X, r.Y, ch, ch);
@@ -89,17 +122,37 @@ namespace Aura
             }
 
             // shelves
-            var played = lib.RecentlyPlayed(12);
-            if (played.Count > 0) y = SongShelf(g, y, "Jump back in", played, null);
-            var newAlbums = albums.OrderByDescending(a => a.Added).Take(12).ToList();
-            if (newAlbums.Count > 0) y = AlbumShelf(g, y, "Recently added", newAlbums, () => shell.Go(new Route("albums")));
-            var top = lib.Tracks.Where(t => t.Plays > 0).OrderByDescending(t => t.Plays).ThenByDescending(t => t.LastPlayed).Take(12).ToList();
-            if (top.Count >= 3) y = SongShelf(g, y, "On repeat", top, () => { shell.Prefs.SongsSort = "plays"; shell.Go(new Route("songs")); });
-            var newSongs = lib.Tracks.OrderByDescending(t => t.Added).Take(12).ToList();
-            y = SongShelf(g, y, "New songs", newSongs, () => { shell.Prefs.SongsSort = "added"; shell.Prefs.SongsDesc = true; shell.Go(new Route("songs")); });
-            var artists = lib.Artists().Where(a => a.Name != "Unknown artist").OrderByDescending(a => a.Tracks.Sum(t => t.Plays)).ThenByDescending(a => a.Tracks.Count).Take(12).ToList();
-            if (artists.Count > 0) y = ArtistShelf(g, y, "Your artists", artists);
+            if (m.Mixes.Count > 0) y = MixShelf(g, y, view, "Made for you", m.Mixes);
+            if (m.Played.Count > 0) y = SongShelf(g, y, view, "Jump back in", m.Played, null);
+            if (m.NewAlbums.Count > 0) y = AlbumShelf(g, y, view, "Recently added", m.NewAlbums, () => shell.Go(new Route("albums")));
+            if (m.Top.Count >= 3) y = SongShelf(g, y, view, "On repeat", m.Top, () => { shell.Prefs.SongsSort = "plays"; shell.Go(new Route("songs")); });
+            y = SongShelf(g, y, view, "New songs", m.NewSongs, () => { shell.Prefs.SongsSort = "added"; shell.Prefs.SongsDesc = true; shell.Go(new Route("songs")); });
+            if (m.Artists.Count > 0) y = ArtistShelf(g, y, view, "Your artists", m.Artists);
             ContentHeight = y + Theme.F(30);
+        }
+
+        float MixShelf(Graphics g, float y, RectangleF view, string title, List<Mix> list)
+        {
+            y = ShelfTitle(g, y, title, null, "all:" + title);
+            int n = PerRow(out float tile);
+            float pad = Theme.F(28), gap = Theme.F(22);
+            if (y + tile + Theme.F(96) < view.Top || y > view.Bottom) return y + tile + Theme.F(96);
+            for (int i = 0; i < Math.Min(n, list.Count); i++)
+            {
+                var mx = list[i];
+                string id = "m:" + mx.Key;
+                float x = pad + i * (tile + gap);
+                bool hot = HoverStarts(id);
+                var box = new RectangleF(x - Theme.F(10), y - Theme.F(10), tile + Theme.F(20), tile + Theme.F(72));
+                if (hot) Theme.Fill(g, Theme.Surface, box, Theme.F(12));
+                var r = new RectangleF(x, y, tile, tile);
+                Mixes.DrawCover(g, mx, r, Theme.F(8));
+                Theme.Write(g, mx.Blurb, Theme.Font(12.5f), Theme.Sub, new RectangleF(x, r.Bottom + Theme.F(8), tile, Theme.F(40)), Theme.Wrap);
+                var ids = mx.Songs.Select(t => t.Id).ToList();
+                AddHit(id, box, () => shell.Go(new Route("mix", mx.Key)));
+                if (hot) PlayButton(g, id + ":play", new RectangleF(r.Right - Theme.F(56), r.Bottom - Theme.F(56), Theme.F(46), Theme.F(46)), false, () => shell.Player.PlayList(ids));
+            }
+            return y + tile + Theme.F(96);
         }
 
         int PerRow(out float tile)
@@ -125,11 +178,12 @@ namespace Aura
             return y + Theme.F(44);
         }
 
-        float SongShelf(Graphics g, float y, string title, List<Track> songs, Action seeAll)
+        float SongShelf(Graphics g, float y, RectangleF view, string title, List<Track> songs, Action seeAll)
         {
             y = ShelfTitle(g, y, title, seeAll, "all:" + title);
             int n = PerRow(out float tile);
             float pad = Theme.F(28), gap = Theme.F(22);
+            if (y + tile + Theme.F(96) < view.Top || y > view.Bottom) return y + tile + Theme.F(96);
             var ids = songs.Select(t => t.Id).ToList();
             for (int i = 0; i < Math.Min(n, songs.Count); i++)
             {
@@ -153,11 +207,12 @@ namespace Aura
             return y + tile + Theme.F(96);
         }
 
-        float AlbumShelf(Graphics g, float y, string title, List<Album> list, Action seeAll)
+        float AlbumShelf(Graphics g, float y, RectangleF view, string title, List<Album> list, Action seeAll)
         {
             y = ShelfTitle(g, y, title, seeAll, "all:" + title);
             int n = PerRow(out float tile);
             float pad = Theme.F(28), gap = Theme.F(22);
+            if (y + tile + Theme.F(96) < view.Top || y > view.Bottom) return y + tile + Theme.F(96);
             for (int i = 0; i < Math.Min(n, list.Count); i++)
             {
                 var a = list[i];
@@ -178,11 +233,12 @@ namespace Aura
             return y + tile + Theme.F(96);
         }
 
-        float ArtistShelf(Graphics g, float y, string title, List<Artist> list)
+        float ArtistShelf(Graphics g, float y, RectangleF view, string title, List<Artist> list)
         {
             y = ShelfTitle(g, y, title, () => shell.Go(new Route("artists")), "all:" + title);
             int n = PerRow(out float tile);
             float pad = Theme.F(28), gap = Theme.F(22);
+            if (y + tile + Theme.F(96) < view.Top || y > view.Bottom) return y + tile + Theme.F(96);
             for (int i = 0; i < Math.Min(n, list.Count); i++)
             {
                 var a = list[i];

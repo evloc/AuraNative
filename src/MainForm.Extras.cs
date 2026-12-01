@@ -35,6 +35,17 @@ namespace Aura
         // ---------- what's new ----------
         public static readonly (string version, string[] changes)[] Notes =
         {
+            ("0.5.4", new[]
+            {
+                "Made for you, on Home: a Daily Mix that's new every day, plus Never played, High energy, Laid back, Deep cuts and Forgotten favorites. Only one version of each song in a mix",
+                "Song radio: right-click a song → Start song radio, or press R, for that song and 40 songs like it",
+                "Now Playing is a lot lighter: it was checking every song in your library for versions many times a second",
+                "Artists spelled differently (Juice WRLD and JuiceWRLD) are one artist now, and their versions group together",
+                "Faster Home page, radio, and bpm:, key: and versioned searches",
+                "Songs with ’ or accents in their names start right away instead of failing once first",
+                "Playlists: Export saves an .m3u8 file, and the + next to Playlists can import .m3u files",
+                "Press ? to see every keyboard shortcut (also in Settings → Performance → Shortcuts)",
+            }),
             ("0.5.3", new[]
             {
                 "A new full screen, like Abyss: a black hole with a glowing ring of dust in the cover's colors that moves with the music, stars flying toward you, the cover on a tilted card, the lyrics over the hole, the queue on the left and a small player bar. No clock",

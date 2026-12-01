@@ -26,7 +26,7 @@ namespace Aura
                 if (s == null || double.IsNaN(s.Loud)) return 1;
                 return Math.Pow(10, (-16.0 - s.Loud) / 20);
             };
-            Player.BpmOf = t => Sound.Get(t)?.Bpm ?? 0;
+            Player.BpmOf = t => Sound.Quick(t).bpm;
             Player.SleepChanged += () => Bar.Invalidate();
             Player.TrackChanged += () => discord?.Update(Player.Current, Player.IsPlaying, Player.Position);
             Player.StateChanged += () => discord?.Update(Player.Current, Player.IsPlaying, Player.Position);
@@ -65,12 +65,18 @@ namespace Aura
                 case Keys.Shift | Keys.Right: Player.Seek(Player.Position + 10); return true;
                 case Keys.Shift | Keys.Left: Player.Seek(Player.Position - 10); return true;
                 case Keys.OemQuestion: Head.Search.Focus(); Head.Search.SelectAll(); return true;
+                case Keys.Shift | Keys.OemQuestion: ShowKeys(); return true;
+                case Keys.R:
+                    if (t != null) { int n = Player.StartRadio(new[] { t }); Toast(n <= 1 ? "Not enough other songs for a radio" : "Song radio: " + t.Name + " and " + (n - 1) + " songs like it"); }
+                    return true;
                 case Keys.D1: case Keys.D2: case Keys.D3: case Keys.D4: case Keys.D5: case Keys.D0:
                     if (t != null && (ModifierKeys & Keys.Alt) == 0) { int n = key == Keys.D0 ? 0 : key - Keys.D0; Lib.SetRating(new[] { t }, n); Toast(n == 0 ? "Rating cleared" : "Rated " + new string('★', n)); return true; }
                     return false;
             }
             return false;
         }
+
+        public void ShowKeys() { using (var f = new KeysForm()) f.ShowDialog(this); }
 
         // ---------- menus ----------
         ToolStripMenuItem RateMenu(IList<Track> tracks)
