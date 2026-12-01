@@ -240,7 +240,7 @@ namespace Aura
             if (plainFor != lyr)
             {
                 plainFor = lyr;
-                plainLines = (lyr.Plain ?? "").Replace("\r", "").Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0 && !(x.StartsWith("[") && x.EndsWith("]")))
+                plainLines = Lyrics.NormLines(lyr.Plain).Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0 && !(x.StartsWith("[") && x.EndsWith("]")))
                     .Select(x => new LyricLine { T = 0, Text = x }).ToList();
             }
             return plainLines;

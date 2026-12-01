@@ -35,6 +35,11 @@ namespace Aura
         // ---------- what's new ----------
         public static readonly (string version, string[] changes)[] Notes =
         {
+            ("0.5.5", new[]
+            {
+                "Lyrics saved by iTunes and some other apps showed piled on top of each other in Now Playing: each line is on its own line now",
+                "Timed lyrics from those apps also showed every line at once, and they follow the song now",
+            }),
             ("0.5.4", new[]
             {
                 "Made for you, on Home: a Daily Mix that's new every day, plus Never played, High energy, Laid back, Deep cuts and Forgotten favorites. Only one version of each song in a mix",

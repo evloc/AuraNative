@@ -29,14 +29,19 @@ namespace Aura
         public bool Timed => Lines != null && Lines.Count > 0;
         public bool ByWord => Timed && Lines.Any(l => l.Words != null);
 
+        public static string NormLines(string text) => (text ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace('\u2028', '\n').Replace('\u2029', '\n').Replace('\u0085', '\n');
+        // a timed line is one line on screen: line breaks inside it become spaces
+        static string OneLine(string s) => System.Text.RegularExpressions.Regex.Replace(NormLines(s), @"\s*\n\s*", " ").Trim();
+
         public static Lyrics From(string text, List<(double t, string text)> synced, string wordsRaw, string source)
         {
-            text = (text ?? "").Replace("\r\n", "\n").Trim();
+            // lyrics saved by iTunes and some taggers end their lines with \r alone; one line per line, whatever the ending
+            text = NormLines(text).Trim();
             var l = new Lyrics { Source = source };
             List<(double t, string line)> timed = synced != null && synced.Count > 0 ? synced : Lrc.Parse(text);
             if (timed != null && timed.Count > 0)
             {
-                l.Lines = timed.Select(x => new LyricLine { T = x.t, Text = x.line }).ToList();
+                l.Lines = timed.Select(x => new LyricLine { T = x.t, Text = OneLine(x.line) }).ToList();
                 l.Plain = synced != null && text.Length > 0 && !Lrc.IsTimed(text) ? text : string.Join("\n", l.Lines.Select(x => x.Text));
                 Lrc.AttachWords(l.Lines, wordsRaw);
             }
@@ -62,7 +67,7 @@ namespace Aura
             var m = Regex.Match(text, @"\[offset\s*:\s*([+-]?\d+)\s*\]", RegexOptions.IgnoreCase);
             if (m.Success) offset = int.Parse(m.Groups[1].Value) / 1000.0;
             var outp = new List<(double, string)>();
-            foreach (var raw in text.Replace("\r\n", "\n").Split('\n'))
+            foreach (var raw in Lyrics.NormLines(text).Split('\n'))
             {
                 var ms = Stamp.Matches(raw);
                 if (ms.Count == 0) continue;
@@ -79,7 +84,7 @@ namespace Aura
         public static string Plain(string text)
         {
             var keep = new List<string>();
-            foreach (var raw in (text ?? "").Replace("\r\n", "\n").Split('\n'))
+            foreach (var raw in Lyrics.NormLines(text).Split('\n'))
             {
                 if (Meta.IsMatch(raw)) continue;
                 keep.Add(Stamp.Replace(raw, "").TrimEnd());

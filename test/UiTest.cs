@@ -1015,6 +1015,24 @@ namespace Aura
                 Ok(other.total == 2 && other.ids.Count == 1 && other.ids[0] == mix.Songs[1].Id, "a playlist from another PC finds songs by file name (" + other.ids.Count + "/" + other.total + ")");
                 return true;
             });
+            Step("lyrics with \\r", () =>
+            {
+                // iTunes and some taggers save lyrics with \r alone between lines
+                var l = Lyrics.From("I been thinkin' 'bout you lately\rCan't get you off my mind\r\rSecond verse right here\ron its own line", null, null, "test");
+                Ok(l.Plain.Split('\n').Length == 5 && !l.Plain.Contains("\r"), "lyrics with \\r between lines are split into lines (" + l.Plain.Split('\n').Length + ")");
+                var lt = Lyrics.From("[00:01.00]first line\r[00:03.00]second line\r[00:05.00]third line", null, null, "test");
+                Ok(lt.Timed && lt.Lines.Count == 3 && lt.Lines[2].Text == "third line", "timed lyrics with \\r too (" + lt.Lines.Count + ": " + string.Join(" | ", lt.Lines.Select(x => x.Text)) + ")");
+                var ls = Lyrics.From("", new List<(double, string)> { (1, "one\rline"), (3, "two\r\n lines") }, null, "test");
+                Ok(ls.Lines.Count == 2 && ls.Lines[0].Text == "one line" && ls.Lines[1].Text == "two lines", "a timed line from a tag with a break inside is one line (" + string.Join(" | ", ls.Lines.Select(x => x.Text)) + ")");
+                return true;
+            });
+            Step("lyrics with \\r page", () =>
+            {
+                F.Lyrics.Save(P.Current, "I been thinkin' 'bout you lately\rCan't get you off my mind\rEvery night I'm here alone\rWaiting for the sun to shine\r\rSecond verse is starting now\rAnother line to show\rAnd one more after that\rBefore I have to go", "test", true);
+                F.Go(new Route("now"));
+                return Pause(8);
+            });
+            Step("lyrics with \\r shot", () => { Shot("tour_cr_lyrics"); return true; });
             Step("mix shot", () => { if (!Pause(6)) return false; Shot("tour_mix"); return true; });
             Step("home again", () => { F.Go(new Route("home")); return Pause(6); });
             Step("home hover", () =>
