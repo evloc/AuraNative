@@ -7,11 +7,15 @@ using System.Windows.Forms;
 
 namespace Aura
 {
-    // Listen together: start or join a room; in a room, what's playing, who's there and what's next
+    // Listen together: start or join a room; in a room, what's playing, who's there, what's next and what played
     sealed class TogetherPage : Canvas
     {
         readonly MainForm shell;
         public TogetherPage(MainForm shell) { this.shell = shell; Scrollable = true; }
+
+        // dragging a song in the queue to a new place
+        string dragQid; float dragY = -1; int dropAt = -1;
+        readonly List<(string qid, RectangleF r)> rowRects = new List<(string, RectangleF)>();
 
         protected override void Draw(Graphics g, RectangleF view)
         {
@@ -42,7 +46,9 @@ namespace Aura
                     try { Clipboard.SetText(room.Invite); shell.Toast("Link copied. Send it to your friend (Discord, text…)"); } catch { }
                 }, ready, ready ? "copies" : "refresh", 40).Right + Theme.F(12);
             }
-            bx = Pill(g, "find", bx, y, "Add songs", () => { using (var f = new RoomSearchForm(shell)) f.ShowDialog(shell); }, !room.IsHost, "plus", 40).Right + Theme.F(12);
+            bx = Pill(g, "find", bx, y, "Add songs", () => RoomAddForm.Open(shell), !room.IsHost, "plus", 40).Right + Theme.F(12);
+            bx = Pill(g, "radio", bx, y, st.RadioOn ? "Room radio: on" : "Room radio: off", () => room.SetRadio(!st.RadioOn), false, "radio", 40,
+                st.RadioOn ? "When the queue runs out, the room keeps going with songs like the last ones. Click to turn it off" : "Turn on: when the queue runs out, the room keeps going with songs like the last ones").Right + Theme.F(12);
             Pill(g, "leave", bx, y, room.IsHost ? "End the room" : "Leave", () =>
             {
                 if (room.IsHost && st.People.Count > 1 && MessageBox.Show(shell, "End the room for everyone?", "Listen together", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
@@ -76,7 +82,7 @@ namespace Aura
             if (now == null)
             {
                 Theme.Write(g, "Nothing playing", Theme.Font(24, FontStyle.Bold), Theme.Text, new RectangleF(tx, cr.Y + Theme.F(20), tw, Theme.F(36)));
-                Theme.Write(g, "Add a song: press Add songs, or right-click any song → Add to the room.", Theme.Font(14), Theme.Sub, new RectangleF(tx, cr.Y + Theme.F(62), tw, Theme.F(48)), Theme.Wrap);
+                Theme.Write(g, "Add a song: press Add songs, or right-click any song → " + (room.IsHost ? "Add to the room" : "Send to the room") + ".", Theme.Font(14), Theme.Sub, new RectangleF(tx, cr.Y + Theme.F(62), tw, Theme.F(48)), Theme.Wrap);
             }
             else
             {
@@ -84,7 +90,6 @@ namespace Aura
                 Theme.Write(g, now.Name, Theme.Font(26, FontStyle.Bold), Theme.Text, new RectangleF(tx, cr.Y + Theme.F(26), tw, Theme.F(40)));
                 Theme.Write(g, now.Artist, Theme.Font(15), Theme.Sub, new RectangleF(tx, cr.Y + Theme.F(68), tw, Theme.F(24)));
                 Theme.Write(g, "Added by " + now.By, Theme.Font(13), Theme.Faint, new RectangleF(tx, cr.Y + Theme.F(94), tw, Theme.F(22)));
-                // progress
                 double pos = st.PosNow, dur = Math.Max(1, now.Dur);
                 float py = cr.Bottom - Theme.F(70);
                 var bar = new RectangleF(tx, py, tw, Theme.F(5));
@@ -95,42 +100,122 @@ namespace Aura
                 var pr = new RectangleF(tx, cr.Bottom - Theme.F(40), Theme.F(44), Theme.F(44));
                 PlayButton(g, "toggle", pr, st.Playing, room.Toggle, st.Playing ? "Pause for everyone" : "Play for everyone");
                 IconButton(g, "skip", new RectangleF(pr.Right + Theme.F(14), pr.Y + Theme.F(4), Theme.F(36), Theme.F(36)), "next", room.Skip, "Skip, for everyone");
+                Pill(g, "lyrics", pr.Right + Theme.F(64), pr.Y + Theme.F(4), "Lyrics", () => shell.Go(new Route("now")), false, "mic", 36, "The room's song in Now Playing, with its lyrics");
             }
             y = card.Bottom + Theme.F(34);
 
-            // up next
+            // up next: drag a song to move it
             Theme.Write(g, "Up next", Theme.Font(20, FontStyle.Bold), Theme.Text, new RectangleF(pad, y, w, Theme.F(30)));
+            if (st.Queue.Count > 1) Theme.Write(g, "Drag a song to move it", Theme.Font(12.5f), Theme.Faint, new RectangleF(pad + Theme.F(110), y + Theme.F(8), w, Theme.F(20)));
             y += Theme.F(42);
             if (st.Queue.Count == 0)
             {
-                Theme.Write(g, "Nothing yet. Everyone can add songs, from " + (room.IsHost ? "your library, and your friends can send their own" : "the host's library or your own (right-click a song → Add to the room)") + ".", Theme.Font(14), Theme.Sub, new RectangleF(pad, y, w, Theme.F(44)), Theme.Wrap);
+                Theme.Write(g, st.RadioOn ? "The room radio picks the next song when this one is nearly over. Or add your own." :
+                    "Nothing yet. Everyone can add songs, from " + (room.IsHost ? "your library, and your friends can send their own" : "the host's library or your own (right-click a song → Send to the room)") + ".",
+                    Theme.Font(14), Theme.Sub, new RectangleF(pad, y, w, Theme.F(44)), Theme.Wrap);
                 y += Theme.F(50);
             }
             float rh = Theme.F(56);
+            rowRects.Clear();
+            float listTop = y;
             for (int i = 0; i < st.Queue.Count; i++)
             {
                 var s = st.Queue[i];
                 var r = new RectangleF(pad - Theme.F(10), y, w + Theme.F(20), rh);
-                if (r.Bottom >= view.Top && r.Top <= view.Bottom)
-                {
-                    string id = "q:" + s.Qid;
-                    bool hot = HoverStarts(id);
-                    if (hot) Theme.Fill(g, Theme.Surface, r, Theme.F(8));
-                    Theme.Write(g, (i + 1).ToString(), Theme.Font(13), Theme.Faint, new RectangleF(r.X, r.Y, Theme.F(40), rh), Theme.Center);
-                    var ar = new RectangleF(r.X + Theme.F(44), r.Y + Theme.F(8), rh - Theme.F(16), rh - Theme.F(16));
-                    var im = room.ArtFor(s);
-                    if (im != null) Theme.Image(g, im, ar, Theme.F(4)); else Theme.NoArt(g, ar, Theme.F(4), s.Qid.GetHashCode(), false, "note");
-                    float x2 = ar.Right + Theme.F(14), cw = r.Right - x2 - Theme.F(240);
-                    Theme.Write(g, s.Name, Theme.Font(14.5f), Theme.Text, new RectangleF(x2, r.Y + Theme.F(8), cw, Theme.F(22)));
-                    Theme.Write(g, s.Artist, Theme.Font(13), Theme.Sub, new RectangleF(x2, r.Y + Theme.F(29), cw, Theme.F(20)));
-                    Theme.Write(g, "added by " + s.By, Theme.Font(13), Theme.Faint, new RectangleF(r.Right - Theme.F(240), r.Y, Theme.F(150), rh));
-                    Theme.Write(g, Theme.Time(s.Dur), Theme.Font(13), Theme.Faint, new RectangleF(r.Right - Theme.F(96), r.Y, Theme.F(50), rh), Theme.Right);
-                    AddHit(id, r, null);
-                    if (hot) IconButton(g, id + ":x", new RectangleF(r.Right - Theme.F(40), r.Y + (rh - Theme.F(30)) / 2, Theme.F(30), Theme.F(30)), "close", () => room.Remove(s.Qid), "Take it out of the queue");
-                }
+                rowRects.Add((s.Qid, r));
+                if (r.Bottom >= view.Top && r.Top <= view.Bottom) QueueRow(g, room, s, i, r, rh);
                 y += rh;
             }
+            // where a dragged song would land
+            if (dragQid != null && dragY >= 0 && rowRects.Count > 0)
+            {
+                dropAt = Math.Max(0, Math.Min(rowRects.Count, (int)Math.Round((dragY - listTop) / rh)));
+                float ly = listTop + dropAt * rh;
+                Theme.Fill(g, Theme.AccentText, new RectangleF(pad, ly - Theme.F(1.5f), w, Theme.F(3)), Theme.F(1.5f));
+            }
+
+            // played in this room
+            if (st.Played.Count > 0)
+            {
+                y += Theme.F(30);
+                Theme.Write(g, "Played in this room", Theme.Font(20, FontStyle.Bold), Theme.Text, new RectangleF(pad, y, w, Theme.F(30)));
+                Pill(g, "savepl", pad + Theme.F(250), y - Theme.F(1), "Save as playlist", () => SavePlayed(st), false, "playlist", 32, "Keep the songs that played as a playlist in your library");
+                y += Theme.F(44);
+                foreach (var s in st.Played.Take(50))
+                {
+                    var r = new RectangleF(pad - Theme.F(10), y, w + Theme.F(20), Theme.F(46));
+                    if (r.Bottom >= view.Top && r.Top <= view.Bottom)
+                    {
+                        var ar = new RectangleF(r.X + Theme.F(10), r.Y + Theme.F(6), Theme.F(34), Theme.F(34));
+                        var im = room.ArtFor(s);
+                        if (im != null) Theme.Image(g, im, ar, Theme.F(4)); else Theme.NoArt(g, ar, Theme.F(4), s.Qid.GetHashCode(), false, "note");
+                        float x2 = ar.Right + Theme.F(14), cw = r.Right - x2 - Theme.F(200);
+                        Theme.Write(g, s.Name + (s.Artist.Length > 0 ? "  ·  " + s.Artist : ""), Theme.Font(13.5f), Theme.Sub, new RectangleF(x2, r.Y, cw, r.Height));
+                        Theme.Write(g, "added by " + s.By, Theme.Font(12.5f), Theme.Faint, new RectangleF(r.Right - Theme.F(190), r.Y, Theme.F(180), r.Height));
+                    }
+                    y += Theme.F(46);
+                }
+            }
             ContentHeight = y + Theme.F(40);
+        }
+
+        void QueueRow(Graphics g, IRoom room, RoomSong s, int i, RectangleF r, float rh)
+        {
+            string id = "q:" + s.Qid;
+            bool hot = HoverStarts(id), dragged = dragQid == s.Qid;
+            if (hot || dragged) Theme.Fill(g, dragged ? Theme.Alpha(Theme.Accent, 50) : Theme.Surface, r, Theme.F(8));
+            // a grip on the left, the number otherwise
+            if (hot) { for (int k = 0; k < 3; k++) for (int j = 0; j < 2; j++) Theme.Fill(g, Theme.Faint, new RectangleF(r.X + Theme.F(15) + j * Theme.F(6), r.Y + rh / 2 - Theme.F(8) + k * Theme.F(6), Theme.F(3), Theme.F(3)), Theme.F(1.5f)); }
+            else Theme.Write(g, (i + 1).ToString(), Theme.Font(13), Theme.Faint, new RectangleF(r.X, r.Y, Theme.F(40), rh), Theme.Center);
+            var ar = new RectangleF(r.X + Theme.F(44), r.Y + Theme.F(8), rh - Theme.F(16), rh - Theme.F(16));
+            var im = room.ArtFor(s);
+            if (im != null) Theme.Image(g, im, ar, Theme.F(4)); else Theme.NoArt(g, ar, Theme.F(4), s.Qid.GetHashCode(), false, s.Radio ? "radio" : "note");
+            float x2 = ar.Right + Theme.F(14), cw = r.Right - x2 - Theme.F(330);
+            Theme.Write(g, s.Name, Theme.Font(14.5f), Theme.Text, new RectangleF(x2, r.Y + Theme.F(8), cw, Theme.F(22)));
+            Theme.Write(g, s.Artist, Theme.Font(13), Theme.Sub, new RectangleF(x2, r.Y + Theme.F(29), cw, Theme.F(20)));
+            Theme.Write(g, s.Radio ? "picked by the room radio" : "added by " + s.By, Theme.Font(13), s.Radio ? Theme.AccentText : Theme.Faint, new RectangleF(r.Right - Theme.F(320), r.Y, Theme.F(180), rh));
+            Theme.Write(g, Theme.Time(s.Dur), Theme.Font(13), Theme.Faint, new RectangleF(r.Right - Theme.F(130), r.Y, Theme.F(46), rh), Theme.Right);
+            var h = AddHit(id, r, null);
+            h.Cursor = Cursors.SizeAll;
+            var qid = s.Qid;
+            h.DragTo = p => { if (dragQid == null) dragQid = qid; dragY = p.Y; Invalidate(); };
+            h.DragEnd = () =>
+            {
+                if (dragQid != null && dropAt >= 0)
+                {
+                    int from = rowRects.FindIndex(x => x.qid == dragQid);
+                    int to = dropAt > from ? dropAt - 1 : dropAt;
+                    if (from >= 0 && to != from) room.Move(dragQid, to);
+                }
+                dragQid = null; dragY = -1; dropAt = -1; Invalidate();
+            };
+            if (hot && dragQid == null)
+            {
+                if (i > 0) IconButton(g, id + ":next", new RectangleF(r.Right - Theme.F(78), r.Y + (rh - Theme.F(30)) / 2, Theme.F(30), Theme.F(30)), "forward", () => room.Move(qid, 0), "Play next");
+                IconButton(g, id + ":x", new RectangleF(r.Right - Theme.F(40), r.Y + (rh - Theme.F(30)) / 2, Theme.F(30), Theme.F(30)), "close", () => room.Remove(qid), "Take it out of the queue");
+            }
+        }
+
+        // the songs that played, as a playlist of your own: songs from your library as they are, and for a
+        // friend's songs, the same song (title and artist) when it's in your library too
+        internal void SavePlayed(RoomState st)
+        {
+            var room = shell.Room;
+            if (room == null) return;
+            var ids = new List<long>(); int missing = 0;
+            var byName = shell.Lib.Tracks.GroupBy(t => LyricsOnline.Norm(t.Name) + "|" + t.ArtistKey).ToDictionary(g => g.Key, g => g.OrderByDescending(t => t.Plays).First());
+            foreach (var s in st.Played.AsEnumerable().Reverse())
+            {
+                Track t = null;
+                if (room.IsHost) { var rt = room.TrackFor(s); if (rt != null && rt.Id > 0) t = rt; }
+                if (t == null) byName.TryGetValue(LyricsOnline.Norm(s.Name) + "|" + Library.ArtistKeyOf(s.Artist.Length > 0 ? s.Artist : "Unknown artist"), out t);
+                if (t == null) { missing++; continue; }
+                if (!ids.Contains(t.Id)) ids.Add(t.Id);
+            }
+            if (ids.Count == 0) { shell.Toast("None of the songs that played are in your library"); return; }
+            var name = (room.IsHost ? "My room" : (st.Host.Length > 0 ? st.Host + "'s room" : "Room")) + " · " + DateTime.Now.ToString("MMM d");
+            var p = shell.Lib.CreatePlaylist(name, ids);
+            shell.Toast("Saved \"" + p.Name + "\": " + Theme.Count(ids.Count, "song") + (missing > 0 ? " (" + missing + " aren't in your library)" : ""));
         }
 
         void DrawLobby(Graphics g, float pad, float y, float w)
@@ -138,6 +223,11 @@ namespace Aura
             Theme.Write(g, "Listen together", Theme.Font(34, FontStyle.Bold), Theme.Text, new RectangleF(pad, y, w, Theme.F(50)));
             Theme.Write(g, "Hear the same song at the same second as a friend, wherever they are, and both add songs to the queue.", Theme.Font(15), Theme.Sub, new RectangleF(pad, y + Theme.F(54), Math.Min(w, Theme.F(760)), Theme.F(48)), Theme.Wrap);
             y += Theme.F(124);
+            if (shell.Prefs.TogetherLast.Length > 0)
+            {
+                Pill(g, "rejoin", pad, y, "Rejoin the last room", () => shell.JoinRoom(shell.Prefs.TogetherLast), true, "together", 40, "Go back into the room you were in (if it's still open)");
+                y += Theme.F(60);
+            }
             float gap = Theme.F(20), cw = Math.Min((w - gap) / 2, Theme.F(460)), ch = Theme.F(236);
             Card(g, new RectangleF(pad, y, cw, ch), "radio", "Start a room",
                 "Your friend hears what you play. AURA makes a private link for the room; send it to them. Your PC plays the songs, so keep AURA open.",
@@ -168,124 +258,184 @@ namespace Aura
         }
     }
 
-    // Find songs to add to the room: in the host's library, or (for a friend) in your own
-    sealed class RoomSearchForm : Form
+    // ---------------------------------------------------------------------------------------------
+    // Add songs to the room: search the host's library (or, for a friend, your own), with covers,
+    // and an Add button on each song. With nothing typed it suggests the most played songs.
+    // ---------------------------------------------------------------------------------------------
+    sealed class RoomAddForm : Form
     {
+        static RoomAddForm open;
+        public static void Open(MainForm shell)
+        {
+            if (open != null && !open.IsDisposed) { open.Activate(); return; }
+            open = new RoomAddForm(shell);
+            open.FormClosed += (s, e) => open = null;
+            open.Show(shell);
+        }
+
         readonly MainForm shell;
-        readonly TextBox box;
-        readonly ListBox list;
-        readonly Button add, mine, theirs;
-        readonly Timer wait = new Timer { Interval = 350 };
-        bool fromMine;
-        List<RoomSong> results = new List<RoomSong>();
+        internal readonly TextBox Box;
+        internal readonly RoomAddView View;
+        readonly Timer wait = new Timer { Interval = 300 }, refresh = new Timer { Interval = 400 };
         int ask;
 
-        public RoomSearchForm(MainForm shell)
+        RoomAddForm(MainForm shell)
         {
             this.shell = shell;
-            var room = shell.Room;
             Text = "Add songs to the room";
-            FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterParent;
-            BackColor = Theme.Surface; ForeColor = Theme.Text; Font = Theme.Font(14);
-            ClientSize = new Size(Theme.P(560), Theme.P(520));
-            int top = Theme.P(16);
-            if (!room.IsHost)
+            FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.CenterParent; KeyPreview = true;
+            BackColor = Theme.Surface; ForeColor = Theme.Text;
+            var wa = Screen.FromControl(shell).WorkingArea;
+            Size = new Size(Theme.P(660), Math.Min(Theme.P(720), (int)(wa.Height * 0.9)));
+            if (shell.IsHandleCreated) Location = new Point(shell.Left + (shell.Width - Width) / 2, shell.Top + Math.Max(20, (shell.Height - Height) / 2));
+            StartPosition = FormStartPosition.Manual;
+            View = new RoomAddView(shell, this) { Dock = DockStyle.Fill };
+            Box = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Surface2, ForeColor = Theme.Text, Font = Theme.Font(15) };
+            View.Controls.Add(Box);
+            Controls.Add(View);
+            Box.TextChanged += (s, e) => { wait.Stop(); wait.Start(); };
+            Box.KeyDown += (s, e) =>
             {
-                theirs = Tab(room.State.Host.Length > 0 ? room.State.Host + "'s songs" : "Host's songs", Theme.P(18), top, () => { fromMine = false; Run(); });
-                mine = Tab("My songs", Theme.P(18) + Theme.P(150), top, () => { fromMine = true; Run(); });
-                Controls.Add(theirs); Controls.Add(mine);
-                top += Theme.P(46);
-            }
-            box = new TextBox { Location = new Point(Theme.P(18), top), Width = Theme.P(524), BackColor = Theme.Surface2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Font(15) };
-            list = new ListBox
-            {
-                Location = new Point(Theme.P(18), top + Theme.P(44)), Size = new Size(Theme.P(524), ClientSize.Height - top - Theme.P(44) - Theme.P(66)),
-                BackColor = Theme.Bg, ForeColor = Theme.Text, BorderStyle = BorderStyle.None, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = Theme.P(44),
-                SelectionMode = SelectionMode.MultiExtended, IntegralHeight = false,
+                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; View.AddFirst(); }
+                else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; Close(); }
             };
-            list.DrawItem += DrawRow;
-            list.DoubleClick += (s, e) => Add();
-            add = new Button { Text = "Add to the room", FlatStyle = FlatStyle.Flat, BackColor = Theme.Accent, ForeColor = Color.White, Size = new Size(Theme.P(170), Theme.P(38)), Location = new Point(ClientSize.Width - Theme.P(188), ClientSize.Height - Theme.P(52)) };
-            var close = new Button { Text = "Done", DialogResult = DialogResult.Cancel, FlatStyle = FlatStyle.Flat, BackColor = Theme.Surface2, ForeColor = Theme.Text, Size = new Size(Theme.P(100), Theme.P(38)), Location = new Point(ClientSize.Width - Theme.P(300), ClientSize.Height - Theme.P(52)) };
-            add.FlatAppearance.BorderSize = 0; close.FlatAppearance.BorderSize = 0;
-            add.Click += (s, e) => Add();
-            Controls.AddRange(new Control[] { box, list, add, close });
-            CancelButton = close;
-            box.TextChanged += (s, e) => { wait.Stop(); wait.Start(); };
-            box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; if (list.SelectedIndices.Count > 0) Add(); else Run(); } if (e.KeyCode == Keys.Down && list.Items.Count > 0) { list.Focus(); list.SelectedIndex = 0; } };
+            KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Close(); };
             wait.Tick += (s, e) => { wait.Stop(); Run(); };
-            Shown += (s, e) => box.Focus();
-            HandleCreated += (s, e) => Win.DarkTitle(Handle);
-            FormClosed += (s, e) => wait.Dispose();
-            Mark();
+            refresh.Tick += (s, e) => { if (shell.Room == null) { Close(); return; } View.Invalidate(); };
+            refresh.Start();
+            Shown += (s, e) => { Box.Focus(); Run(); };
+            FormClosed += (s, e) => { wait.Dispose(); refresh.Dispose(); };
+        }
+        protected override CreateParams CreateParams { get { var c = base.CreateParams; c.ClassStyle |= 0x20000; return c; } }
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            if (App.IsWindows) try { int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { }
         }
 
-        Button Tab(string text, int x, int y, Action click)
+        internal void Run()
         {
-            var b = new Button { Text = text, FlatStyle = FlatStyle.Flat, Size = new Size(Theme.P(140), Theme.P(34)), Location = new Point(x, y), ForeColor = Theme.Text };
-            b.FlatAppearance.BorderSize = 0;
-            b.Click += (s, e) => { click(); Mark(); };
-            return b;
-        }
-
-        void Mark()
-        {
-            if (theirs == null) return;
-            theirs.BackColor = fromMine ? Theme.Surface2 : Theme.Accent;
-            mine.BackColor = fromMine ? Theme.Accent : Theme.Surface2;
-            theirs.ForeColor = fromMine ? Theme.Text : Color.White; mine.ForeColor = fromMine ? Color.White : Theme.Text;
-        }
-
-        void Run()
-        {
-            var q = box.Text.Trim();
             var room = shell.Room;
             if (room == null) { Close(); return; }
+            var q = Box.Text.Trim();
             int me = ++ask;
-            if (q.Length == 0) { Show(new List<RoomSong>()); return; }
-            if (fromMine)
+            if (View.Mine)
             {
-                var sq = new SearchQuery(q, shell.Lib, null);
-                Show(shell.Lib.Tracks.Where(sq.Matches).OrderByDescending(t => t.Plays).Take(60).Select(t => new RoomSong { Id = t.Id, Title = t.Name, Artist = t.Artist, Dur = t.Duration }).ToList());
+                IEnumerable<Track> found;
+                if (q.Length == 0) found = shell.Lib.Tracks.Where(t => t.Plays > 0 || t.Fav).OrderByDescending(t => t.Plays).ThenByDescending(t => t.Fav).Take(40);
+                else { var sq = new SearchQuery(q, shell.Lib, null); found = shell.Lib.Tracks.Where(sq.Matches).OrderByDescending(t => t.Plays).Take(60); }
+                View.Show(found.Select(t => new RoomSong { Id = t.Id, Title = t.Name, Artist = t.Artist, Dur = t.Duration, Art = t.HasArt }).ToList(), q.Length == 0);
                 return;
             }
+            View.Searching = true; View.Invalidate();
             System.Threading.ThreadPool.QueueUserWorkItem(_ =>
             {
                 var res = room.Search(q);
-                try { BeginInvoke((Action)(() => { if (me == ask && !IsDisposed) { if (res == null) shell.Toast("Couldn't search the room"); Show(res ?? new List<RoomSong>()); } })); } catch { }
+                try { BeginInvoke((Action)(() => { if (me != ask || IsDisposed) return; View.Searching = false; if (res == null) shell.Toast("Couldn't search the room"); View.Show(res ?? new List<RoomSong>(), q.Length == 0); })); } catch { }
             });
         }
+    }
 
-        void Show(List<RoomSong> res)
-        {
-            results = res;
-            list.BeginUpdate(); list.Items.Clear();
-            foreach (var r in res) list.Items.Add(r.Name);
-            list.EndUpdate();
-        }
+    sealed class RoomAddView : Canvas
+    {
+        readonly MainForm shell;
+        readonly RoomAddForm form;
+        public bool Mine;                       // a friend's own library (otherwise the host's)
+        public bool Searching;
+        internal List<RoomSong> list = new List<RoomSong>();
+        bool ideas;
+        internal readonly Dictionary<string, string> state = new Dictionary<string, string>();   // "added" / "sending"
+        float listTop;
 
-        void DrawRow(object sender, DrawItemEventArgs e)
-        {
-            if (e.Index < 0 || e.Index >= results.Count) return;
-            var r = results[e.Index];
-            bool sel = (e.State & DrawItemState.Selected) != 0;
-            using (var b = new SolidBrush(sel ? Theme.Surface2 : Theme.Bg)) e.Graphics.FillRectangle(b, e.Bounds);
-            var bd = e.Bounds;
-            TextRenderer.DrawText(e.Graphics, r.Name, Theme.Font(13.5f), new Rectangle(bd.X + Theme.P(10), bd.Y + Theme.P(3), bd.Width - Theme.P(80), Theme.P(22)), Theme.Text, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(e.Graphics, r.Artist, Theme.Font(12), new Rectangle(bd.X + Theme.P(10), bd.Y + Theme.P(23), bd.Width - Theme.P(80), Theme.P(18)), Theme.Sub, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(e.Graphics, Theme.Time(r.Dur), Theme.Font(12), new Rectangle(bd.Right - Theme.P(70), bd.Y, Theme.P(60), bd.Height), Theme.Faint, TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
-        }
+        public RoomAddView(MainForm shell, RoomAddForm form) { this.shell = shell; this.form = form; Scrollable = true; BackColor = Theme.Surface; }
 
-        void Add()
+        public void Show(List<RoomSong> songs, bool asIdeas) { list = songs; ideas = asIdeas; ScrollTo(0, false); Invalidate(); }
+
+        string Key(RoomSong s) => (Mine ? "m" : "h") + s.Id;
+
+        public void AddFirst() { if (list.Count > 0) Add(list[0]); }
+
+        internal void Add(RoomSong s)
         {
             var room = shell.Room;
-            if (room == null) { Close(); return; }
-            var picked = list.SelectedIndices.Cast<int>().Where(i => i < results.Count).Select(i => results[i]).ToList();
-            if (picked.Count == 0) return;
-            if (fromMine) shell.AddToRoom(picked.Select(p => shell.Lib.Get(p.Id)).Where(t => t != null).ToList());
-            else { foreach (var p in picked) room.Add(p.Id); shell.Toast(picked.Count == 1 ? "Added to the room: " + picked[0].Name : "Added " + picked.Count + " songs to the room"); }
-            list.ClearSelected();
+            if (room == null) return;
+            var k = Key(s);
+            if (state.TryGetValue(k, out var was) && was != "failed") return;
+            if (!Mine || room.IsHost) { room.Add(s.Id); state[k] = "added"; Invalidate(); return; }
+            var t = shell.Lib.Get(s.Id);
+            if (t == null) return;
+            state[k] = "sending"; Invalidate();
+            room.Send(t, err => { try { BeginInvoke((Action)(() => { state[k] = err == null ? "added" : "failed"; if (err != null) shell.Toast("Couldn't send " + t.Name + ": " + err); Invalidate(); })); } catch { } });
+        }
+
+        protected override void Draw(Graphics g, RectangleF view)
+        {
+            var room = shell.Room;
+            if (room == null) return;
+            float pad = Theme.F(28), w = Width - pad * 2;
+            float top = Offset;      // the header stays put while the list scrolls under it
+            // ---- the list
+            float y = Theme.F(196), rh = Theme.F(58);
+            listTop = y;
+            string section = Searching ? "Searching…" : ideas ? (Mine ? "Your most played" : (room.IsHost ? "Your most played" : (room.State.Host.Length > 0 ? room.State.Host + "'s" : "The host's") + " most played")) : list.Count == 0 ? "Nothing found" : Theme.Count(list.Count, "song");
+            Theme.Write(g, section.ToUpperInvariant(), Theme.Font(11.5f, FontStyle.Regular, true), Theme.Faint, new RectangleF(pad, y - Theme.F(28), w, Theme.F(20)));
+            foreach (var s in list)
+            {
+                var r = new RectangleF(pad - Theme.F(10), y, w + Theme.F(20), rh);
+                if (r.Bottom >= view.Top + Theme.F(176) && r.Top <= view.Bottom) Row(g, room, s, r, rh);
+                y += rh;
+            }
+            ContentHeight = y + Theme.F(24);
+
+            // ---- the header, drawn last so it covers the list scrolling under it
+            var hr = new RectangleF(0, top, Width, Theme.F(176));
+            using (var b = new SolidBrush(Theme.Surface)) g.FillRectangle(b, hr);
+            using (var b = new LinearGradientBrush(new RectangleF(0, top - 1, Width, Theme.F(120)), Theme.Alpha(Theme.Accent, 60), Theme.Alpha(Theme.Accent, 0), 90f)) { b.WrapMode = WrapMode.TileFlipXY; g.FillRectangle(b, 0, top, Width, Theme.F(120)); }
+            Theme.Write(g, "LISTEN TOGETHER", Theme.Font(11.5f, FontStyle.Regular, true), Theme.AccentText, new RectangleF(pad, top + Theme.F(20), w, Theme.F(20)));
+            Theme.Write(g, "Add songs", Theme.Font(26, FontStyle.Bold), Theme.Text, new RectangleF(pad, top + Theme.F(38), w, Theme.F(40)));
+            AddHit("hdr", hr, null);        // the list under the header can't be clicked through it
+            IconButton(g, "close", new RectangleF(Width - pad - Theme.F(30), top + Theme.F(22), Theme.F(32), Theme.F(32)), "close", form.Close, "Done (Esc)");
+            // where from: the host's songs, or your own (a friend's own songs are sent to the host)
+            float ty = top + Theme.F(84);
+            if (!room.IsHost)
+            {
+                string theirs = (room.State.Host.Length > 0 ? room.State.Host + "'s" : "The host's") + " songs";
+                float x = Pill(g, "t:host", pad, ty, theirs, () => { if (Mine) { Mine = false; form.Run(); } }, !Mine, "together", 32).Right + Theme.F(8);
+                Pill(g, "t:mine", x, ty, "My songs", () => { if (!Mine) { Mine = true; form.Run(); } }, Mine, "songs", 32, "Your own songs are sent to the room");
+                ty += Theme.F(42);
+            }
+            else ty += Theme.F(4);
+            // the search box (a real text box, over this)
+            var sr = new RectangleF(pad, ty, w, Theme.F(40));
+            Theme.Fill(g, Theme.Surface2, sr, Theme.F(20));
+            Icons.Draw(g, "search", new RectangleF(sr.X + Theme.F(14), sr.Y + Theme.F(11), Theme.F(18), Theme.F(18)), Theme.Faint);
+            var box = form.Box;
+            var want = new Rectangle((int)(sr.X + Theme.F(42)), (int)(sr.Y - top + Theme.F(10)), (int)(sr.Width - Theme.F(60)), (int)Theme.F(22));
+            if (box.Bounds != want) box.Bounds = want;
+            if (box.Text.Length == 0) Theme.Write(g, Mine ? "Search your songs" : "Search songs, artists, albums", Theme.Font(14.5f), Theme.Faint, new RectangleF(sr.X + Theme.F(44), sr.Y, sr.Width, sr.Height));
+            using (var pen = new Pen(Theme.Hair)) g.DrawLine(pen, 0, top + Theme.F(176) - 1, Width, top + Theme.F(176) - 1);
+        }
+
+        void Row(Graphics g, IRoom room, RoomSong s, RectangleF r, float rh)
+        {
+            string id = "r:" + s.Id;
+            bool hot = HoverStarts(id);
+            if (hot) Theme.Fill(g, Theme.Surface2, r, Theme.F(10));
+            var ar = new RectangleF(r.X + Theme.F(10), r.Y + Theme.F(8), rh - Theme.F(16), rh - Theme.F(16));
+            Image im = Mine ? Art.Get(shell.Lib.Get(s.Id)) : s.Art ? room.CoverOf(s.Id) : null;
+            if (im != null) Theme.Image(g, im, ar, Theme.F(6)); else Theme.NoArt(g, ar, Theme.F(6), (int)s.Id, false, "note");
+            float tx = ar.Right + Theme.F(14), tw = r.Right - tx - Theme.F(170);
+            Theme.Write(g, s.Name, Theme.Font(14.5f), Theme.Text, new RectangleF(tx, r.Y + Theme.F(9), tw, Theme.F(22)));
+            Theme.Write(g, s.Artist.Length > 0 ? s.Artist : "Unknown artist", Theme.Font(13), Theme.Sub, new RectangleF(tx, r.Y + Theme.F(30), tw, Theme.F(20)));
+            state.TryGetValue(Key(s), out var st);
+            string label = st == "added" ? "Added" : st == "sending" ? "Sending…" : st == "failed" ? "Try again" : "Add";
+            var ss = s;
+            string icon = st == "added" ? "check" : st == "sending" ? null : "plus";
+            float pw = PillWidth(g, label, icon);
+            Theme.Write(g, Theme.Time(s.Dur), Theme.Font(12.5f), Theme.Faint, new RectangleF(r.Right - Theme.F(24) - pw - Theme.F(50), r.Y, Theme.F(50), rh), Theme.Right);
+            Pill(g, id + ":add", r.Right - Theme.F(10) - pw, r.Y + (rh - Theme.F(32)) / 2, label, () => Add(ss), st == null || st == "failed", icon, 32);
+            AddHit(id, r, () => Add(ss), "Add " + s.Name).Double = () => Add(ss);
         }
     }
 }

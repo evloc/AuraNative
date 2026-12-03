@@ -35,6 +35,17 @@ namespace Aura
         // ---------- what's new ----------
         public static readonly (string version, string[] changes)[] Notes =
         {
+            ("0.5.7", new[]
+            {
+                "Room radio: when a room's queue runs out, it keeps going with songs like the last ones (turn it off on the room page). Songs people add always go before the radio's picks",
+                "In a room, Now Playing, the lyrics and full screen show the room's song, with the host's lyrics (even ones their AURA found or timed)",
+                "Discord says who you're listening with",
+                "Drag songs in the room's queue to move them, or press Play next",
+                "Played in this room: everything that played, and Save as playlist",
+                "If AURA closes while you're in a friend's room, it goes back in by itself next time",
+                "A better Add songs window: covers, an Add button on each song, and the most played songs before you type",
+                "Fixed: the Listen together page could fail to open the first time",
+            }),
             ("0.5.6", new[]
             {
                 "Listen together, in the sidebar: start a room and send your friend its link, or join theirs. You both hear the same song at the same second, wherever you are",

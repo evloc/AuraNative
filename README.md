@@ -13,8 +13,13 @@
   same second, from anywhere. Anyone can add songs: from the host's library
   (Add songs) or their own (right-click → Send to the room); the host's PC
   plays them and friends' AURA fetches each song as it comes up. Play, pause
-  and skip work for everyone. The link goes through Cloudflare's free quick
-  tunnels (AURA downloads their helper, about 60 MB, the first time).
+  and skip work for everyone; drag songs in the queue to move them. Room
+  radio keeps it going with similar songs when the queue runs out. Now
+  Playing, the lyrics, full screen and Discord follow the room's song, and
+  Played in this room can be saved as a playlist. If AURA closes while you're
+  in a friend's room, it rejoins by itself. The link goes through
+  Cloudflare's free quick tunnels (AURA downloads their helper, about 60 MB,
+  the first time).
 - **Song radio** — right-click a song → Start song radio (or press R): that
   song and 40 like it (same artist, album, era and tempo, and your favorites).
 - **Songs** — sortable by title, artist, album, date added, length or most

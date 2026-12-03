@@ -29,18 +29,19 @@ namespace Aura
         static string J(string s) => "\"" + (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ").Replace("\r", " ") + "\"";
 
         // what's playing now (the worker turns it into a status)
-        sealed class Now { public Track T; public bool Playing; public long StartMs; }
+        sealed class Now { public Track T; public bool Playing; public long StartMs; public string With; }
         Now pending;
         bool fresh;
 
-        public void Update(Track t, bool playing, double pos)
+        // with: in a Listen together room, who you're listening with ("with Jake")
+        public void Update(Track t, bool playing, double pos, string with = null)
         {
-            var n = new Now { T = t, Playing = playing && t != null, StartMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - (long)(pos * 1000) };
+            var n = new Now { T = t, Playing = playing && t != null, StartMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - (long)(pos * 1000), With = with };
             lock (gate)
             {
                 // nothing Discord would show differently: don't bother it (each update makes Discord redraw)
                 var p = pending;
-                if (p != null && p.T == n.T && p.Playing == n.Playing && (!n.Playing || Math.Abs(p.StartMs - n.StartMs) < 2000)) return;
+                if (p != null && p.T == n.T && p.Playing == n.Playing && p.With == n.With && (!n.Playing || Math.Abs(p.StartMs - n.StartMs) < 2000)) return;
                 pending = n; fresh = true;
             }
             wake.Set();
@@ -173,7 +174,7 @@ namespace Aura
             if (n == null || !n.Playing) return "null";
             var t = n.T;
             long end = t.Duration > 0 ? n.StartMs + (long)(t.Duration * 1000) : 0;
-            string title = t.Name.Length < 2 ? t.Name + "  " : t.Name, by = "by " + t.ArtistName;
+            string title = t.Name.Length < 2 ? t.Name + "  " : t.Name, by = "by " + t.ArtistName + (n.With != null ? " · Listening together " + n.With : "");
             if (title.Length > 120) title = title.Substring(0, 120);
             string art = !string.IsNullOrEmpty(cover)
                 ? "\"large_image\":" + J(cover) + ",\"large_text\":" + J(t.Album.Length > 0 ? t.Album : t.Name) + ",\"small_image\":" + J(Logo) + ",\"small_text\":\"AURA\""
@@ -186,7 +187,7 @@ namespace Aura
 
         bool typeRefused;
 #if TESTHOOKS
-        internal static string TestActivity(Track t, string cover) => Activity(new Now { T = t, Playing = true, StartMs = 1700000000000 }, cover, true);
+        internal static string TestActivity(Track t, string cover, string with = null) => Activity(new Now { T = t, Playing = true, StartMs = 1700000000000, With = with }, cover, true);
         internal static string TestCover(Track t) => CoverFor(t, true);
         internal static void TestClear() => ClearCovers();
 #endif

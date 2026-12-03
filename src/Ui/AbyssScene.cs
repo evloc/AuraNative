@@ -79,7 +79,7 @@ namespace Aura
             loading = StageSong.Make(t, small, (int)Math.Max(256, Math.Min(900, H * 0.2f)), 8, 8, s =>
             {
                 if (loading == s) loading = null;
-                if (shell.Player.Current != s.T || disposed) { s.Dispose(); return; }
+                if (shell.Now.Track != s.T || disposed) { s.Dispose(); return; }
                 var old = song; song = s; old?.Dispose();
                 SetPal(s.Pal, false);
             }, post, true);
@@ -187,30 +187,30 @@ namespace Aura
         public void Step(float dt)
         {
             time += dt;
-            var P = shell.Player;
-            var t = P.Current;
-            double pos = P.SmoothPosition;
+            var P = shell.Now;
+            var t = P.Track;
+            double pos = P.Pos;
             if (t != shown)
             {
                 shown = t; songFade = 0;
-                lyr = t == null ? null : shell.Lyrics.Get(t);
+                lyr = t == null ? null : P.Lyrics;
                 lineNow = -2; lineFade = 0;
-                if (t != null) shell.Sound.Want(t);
+                if (t != null && t.Id > 0) shell.Sound.Want(t);
             }
             Want(t);
             // lyrics found or timed while it's open show up
-            if (t != null && (int)time != lyrCheck) { lyrCheck = (int)time; var l = shell.Lyrics.Get(t); if (l != lyr) { lyr = l; lineNow = -2; } }
+            if (t != null && (int)time != lyrCheck) { lyrCheck = (int)time; var l = P.Lyrics; if (l != lyr) { lyr = l; lineNow = -2; } }
             songFade +=(1 - songFade) * FrameClock.Ease(dt, 3);
             intro = Math.Min(1, intro + dt * 1.8f);
             EasePal(dt);
 
             // loudness, and a kick on the beat
             float loud = t == null ? 0 : Loudness(t, pos);
-            if (loud < 0) loud = P.IsPlaying ? (float)Math.Max(0, 0.34 + 0.3 * Math.Sin(time * 2.1) + 0.22 * Math.Sin(time * 3.9)) * 0.8f : 0;
-            if (!P.IsPlaying) loud = 0;
+            if (loud < 0) loud = P.Playing ? (float)Math.Max(0, 0.34 + 0.3 * Math.Sin(time * 2.1) + 0.22 * Math.Sin(time * 3.9)) * 0.8f : 0;
+            if (!P.Playing) loud = 0;
             float k60 = Math.Min(1, dt * 60);
             avg += (loud - avg) * 0.04f * k60; lvl += (loud - lvl) * Math.Min(1, 0.3f * k60);
-            if (P.IsPlaying && loud > avg * 1.22f && loud > 0.28f && time - beatT > 0.2) { beatT = time; pulse = 1; }
+            if (P.Playing && loud > avg * 1.22f && loud > 0.28f && time - beatT > 0.2) { beatT = time; pulse = 1; }
             pulse *= (float)Math.Pow(0.04, dt);
             float L = Math.Min(1.3f, lvl * 1.5f);
             spin += dt * (0.25f + L * 0.8f);
@@ -220,7 +220,7 @@ namespace Aura
             sx += (tx - sx) * Math.Min(1, 0.08f * k60); sy += (ty - sy) * Math.Min(1, 0.08f * k60);
 
             // stars fly toward you
-            float sp = (0.0016f + lvl * 0.012f + (P.IsPlaying ? 0.002f : 0)) * k60;
+            float sp = (0.0016f + lvl * 0.012f + (P.Playing ? 0.002f : 0)) * k60;
             foreach (var s in stars)
             {
                 s.Z -= sp;
@@ -257,7 +257,7 @@ namespace Aura
             else if (lines.Count > 0)
             {
                 // lyrics without times: move through them over the length of the song
-                double d = shell.Player.Duration;
+                double d = shell.Now.Duration;
                 double k = d > 40 ? (pos - 8) / (d - 30) : d > 0 ? pos / d : 0;
                 at = k < 0 ? -1 : Math.Min(lines.Count - 1, (int)(k * lines.Count));
             }
@@ -273,9 +273,9 @@ namespace Aura
         public void Draw(IPaint p)
         {
             building = new List<Spot>();
-            var P = shell.Player;
-            var t = P.Current;
-            double pos = P.SmoothPosition;
+            var P = shell.Now;
+            var t = P.Track;
+            double pos = P.Pos;
             bool lite = App.Lite;
             float u = Math.Max(0.5f, H / 1080f);
             float L = Math.Min(1.3f, lvl * 1.5f);
@@ -301,7 +301,7 @@ namespace Aura
             // stars streaking out of the middle
             {
                 float scx = W / 2 - sx * 60 * u, scy = H / 2 - sy * 40 * u, F = Math.Max(W, H) * 0.5f * 0.35f;
-                float sp = 0.0016f + lvl * 0.012f + (P.IsPlaying ? 0.002f : 0);
+                float sp = 0.0016f + lvl * 0.012f + (P.Playing ? 0.002f : 0);
                 int n = lite ? 40 : stars.Length;
                 for (int i = 0; i < n; i++)
                 {
@@ -402,7 +402,7 @@ namespace Aura
             int seg = lite ? 90 : 180;
             var pts = new PointF[seg];
             var echo = new PointF[seg];
-            bool playing = shell.Player.IsPlaying;
+            bool playing = shell.Now.Playing;
             float rot = (float)(time * 0.15);
             for (int i = 0; i < seg; i++)
             {
@@ -496,6 +496,7 @@ namespace Aura
         // what's playing and what plays next, leaning in from the left; click a song to play it
         void Queue(IPaint p, Track t, float u)
         {
+            if (shell.Now.Room) { RoomQueue(p, t, u); return; }
             var P = shell.Player;
             var next = new List<Track>();
             for (int i = P.Pos + 1; i < P.Order.Count && next.Count < 4; i++)
@@ -537,6 +538,56 @@ namespace Aura
                 y += rh + gap;
             }
             p.Pop();
+        }
+
+        // in a Listen together room: the room's queue; clicking a song plays it for everyone
+        void RoomQueue(IPaint p, Track t, float u)
+        {
+            var room = (shell as MainForm)?.Room;
+            if (room == null) return;
+            var st = room.State;
+            var next = st.Queue.Take(4).ToList();
+            float qw = 216 * u, rh = 42 * u, gap = 4 * u, th = 30 * u;
+            float qx = W * 0.15f - sx * 14 * u, qy = H * 0.4f - (rh * (2 + next.Count) + gap * (1 + next.Count)) * 0.55f - sy * 10 * u;
+            float shear = 0.06f + sx * 0.05f;
+            p.Push(1, shear, 0, 1, qx, qy);
+            float y = 0;
+            var tb = new RectangleF(6 * u, y + (rh - th) / 2, th, th);
+            p.Icon("together", tb, Color.FromArgb(235, 255, 255, 255));
+            p.Text("The room", 14 * u, true, Color.FromArgb(235, 255, 255, 255), new RectangleF(tb.Right + 10 * u, y + rh * 0.12f, qw, rh * 0.45f), 0);
+            p.Text(string.Join(", ", st.People.Take(3)) + (st.People.Count > 3 ? " +" + (st.People.Count - 3) : ""), 10.5f * u, false, Color.FromArgb(120, 255, 255, 255), new RectangleF(tb.Right + 10 * u, y + rh * 0.52f, qw - th - 16 * u, rh * 0.4f), 0);
+            y += rh + gap;
+            var nr = new RectangleF(0, y, qw, rh);
+            p.Box(nr, 10 * u, Color.FromArgb(70, 70, 70, 78), Color.FromArgb(60, 40, 40, 46), Hsl(ph[0], 0.8f, 0.7f, 0.55f));
+            if (st.Now != null) RoomRow(p, room, st.Now, nr, th, u, true);
+            y += rh + gap;
+            for (int i = 0; i < next.Count; i++)
+            {
+                var s = next[i];
+                var rr = new RectangleF(0, y, qw, rh);
+                string id = "q" + i;
+                if (hover == id) p.Box(rr, 10 * u, Color.FromArgb(34, 255, 255, 255), Color.FromArgb(20, 255, 255, 255), Color.FromArgb(40, 255, 255, 255));
+                RoomRow(p, room, s, rr, th, u, false);
+                Add(id, new RectangleF(qx, qy + y + shear * qw / 2, qw, rh), () => { room.Move(s.Qid, 0); room.Skip(); }, "Play " + s.Name + " now, for everyone");
+                y += rh + gap;
+            }
+            p.Pop();
+        }
+
+        void RoomRow(IPaint p, IRoom room, RoomSong s, RectangleF r, float th, float u, bool now)
+        {
+            var tb = new RectangleF(r.X + 6 * u, r.Y + (r.Height - th) / 2, th, th);
+            var img = room.ArtFor(s);
+            if (img is Bitmap bm) p.Picture(bm, tb, 6 * u);
+            else p.Box(tb, 6 * u, Color.FromArgb(40, 255, 255, 255), Color.FromArgb(25, 255, 255, 255), Color.Transparent);
+            if (now)
+            {
+                p.Box(tb, 6 * u, Color.FromArgb(120, 0, 0, 0), Color.FromArgb(120, 0, 0, 0), Color.Transparent);
+                p.Icon("bars", RectangleF.Inflate(tb, -7 * u, -7 * u), Color.White);
+            }
+            float tx = tb.Right + 10 * u, tw = r.Right - tx - 8 * u;
+            p.Text(s.Name, 12.5f * u, true, Color.FromArgb(now ? 245 : 215, 255, 255, 255), new RectangleF(tx, r.Y + r.Height * 0.14f, tw, r.Height * 0.42f), 0);
+            p.Text((s.Artist.Length > 0 ? s.Artist : "Unknown artist") + "  ·  " + s.By, 10.5f * u, false, Color.FromArgb(120, 255, 255, 255), new RectangleF(tx, r.Y + r.Height * 0.52f, tw, r.Height * 0.38f), 0);
         }
 
         void Row(IPaint p, Track tr, RectangleF r, float th, float u, bool now)
@@ -592,11 +643,14 @@ namespace Aura
                 Add(id, r, a, tip);
                 xx += size + 2 * u;
             }
-            Btn("shuf", "shuffle", () => P.SetShuffle(!P.Shuffle), "Shuffle", P.Shuffle ? on : dim, ib);
-            Btn("prev", "prev", () => P.Prev(), "Previous", Color.White, ib);
-            Btn("play", P.IsPlaying ? "pause" : "play", () => P.Toggle(), P.IsPlaying ? "Pause (Space)" : "Play (Space)", Color.White, ib * 1.15f);
-            Btn("next", "next", () => P.Next(), "Next", Color.White, ib);
-            Btn("rep", P.Repeat == 2 ? "repeat1" : "repeat", () => P.CycleRepeat(), "Repeat", P.Repeat > 0 ? on : dim, ib);
+            var N = shell.Now;
+            bool inRoom = N.Room;
+            // in a Listen together room: play and skip are everyone's; shuffle, previous and repeat are your own player's
+            if (!inRoom) Btn("shuf", "shuffle", () => P.SetShuffle(!P.Shuffle), "Shuffle", P.Shuffle ? on : dim, ib); else xx += ib + 2 * u;
+            if (!inRoom) Btn("prev", "prev", () => P.Prev(), "Previous", Color.White, ib); else xx += ib + 2 * u;
+            Btn("play", N.Playing ? "pause" : "play", () => N.Toggle(), (N.Playing ? "Pause" : "Play") + (inRoom ? " for everyone in the room" : "") + " (Space)", Color.White, ib * 1.15f);
+            Btn("next", "next", () => N.Next(), inRoom ? "Skip, for everyone in the room" : "Next", Color.White, ib);
+            if (!inRoom) Btn("rep", P.Repeat == 2 ? "repeat1" : "repeat", () => P.CycleRepeat(), "Repeat", P.Repeat > 0 ? on : dim, ib); else xx += ib + 2 * u;
             xx += 6 * u;
             // the song, and how far along
             float rightW = ib * 2 + 12 * u;
@@ -610,17 +664,17 @@ namespace Aura
                 p.Text(t.Name, 11.5f * u, true, Color.White, new RectangleF(tx, by + bh * 0.14f, tw, bh * 0.34f), 0);
                 var al = t.Album.Length > 0 ? t.Album : t.Era;
                 p.Text(t.ArtistName + (al.Length > 0 ? " — " + al : ""), 9.5f * u, false, Color.FromArgb(140, 255, 255, 255), new RectangleF(tx, by + bh * 0.45f, tw, bh * 0.3f), 0);
-                double d = P.Duration;
+                double d = N.Duration;
                 float k = d > 0 ? (float)Math.Max(0, Math.Min(1, pos / d)) : 0;
                 float ly = by + bh * 0.8f, lx = tb.X, lw = tx + tw - lx;
                 p.Rect(lx, ly, lw, 2 * u, Color.FromArgb(46, 255, 255, 255));
                 p.Rect(lx, ly, lw * k, 2 * u, Color.FromArgb(hover == "seek" ? 255 : 210, 255, 255, 255));
                 if (hover == "seek") p.Ellipse(lx + lw * k, ly + u, 4.5f * u, 4.5f * u, Color.White);
                 Add("seek", new RectangleF(lx, ly - 6 * u, lw, 14 * u), null, Theme.Time(pos) + " / " + Theme.Time(d),
-                    x => { if (d > 0) P.Seek(Math.Max(0, Math.Min(1, (x - lx) / lw)) * d); });
+                    N.CanSeek ? x => { if (d > 0) N.Seek(Math.Max(0, Math.Min(1, (x - lx) / lw)) * d); } : (Action<float>)null);
             }
             xx = bx + bw - rightW;
-            if (t != null) Btn("fav", t.Fav ? "heartfill" : "heart", () => shell.Lib.SetFav(t, !t.Fav), t.Fav ? "Remove from Favorites" : "Add to Favorites", t.Fav ? on : dim, ib);
+            if (t != null && t.Id > 0) Btn("fav", t.Fav ? "heartfill" : "heart", () => shell.Lib.SetFav(t, !t.Fav), t.Fav ? "Remove from Favorites" : "Add to Favorites", t.Fav ? on : dim, ib);
             Btn("vol", P.Volume <= 0 ? "mute" : "volume", () => P.Volume = P.Volume > 0 ? 0 : 70, "Volume " + P.Volume + "% (scroll to change)", dim, ib);
         }
 

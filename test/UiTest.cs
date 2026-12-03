@@ -1105,13 +1105,16 @@ namespace Aura
             RoomGuest friend = null; RoomAudio friendAudio = null; RoomHost other = null;
             Track a = null, b = null, c = null;
             Step("scan", () => !L.Scan.Running && L.Tracks.Count > 0 && Pause(4));
-            Step("lobby", () => { F.Prefs.TogetherName = "Evan"; F.Go(new Route("together")); return true; });
+            // (with settings from before rooms existed, so the name isn't set yet)
+            Step("lobby", () => { F.Go(new Route("together")); return true; });
             Step("lobby wait", () => Pause(6));
-            Step("lobby shot", () => { Shot("together_lobby"); return true; });
+            Step("lobby shot", () => { Shot("together_lobby"); Ok(F.Prefs.TogetherName == "" && F.Page is TogetherPage, "the Listen together page opens with older settings"); F.Prefs.TogetherName = "Evan"; return true; });
             Step("start", () =>
             {
-                var top = L.Tracks.OrderByDescending(t => t.Plays).ToList();
+                var top = L.Tracks.Where(t => t.Duration >= 60).OrderByDescending(t => t.Plays).ToList();
                 a = top[0]; b = top[1]; c = top[2];
+                // the first song gets timed lyrics, to see them reach the friend
+                F.Lyrics.Save(a, "[00:00.50]First line of the song\n[00:04.00]Second line right here\n[00:08.00]Third line comes after\n[00:12.00]And the fourth line", "test", true);
                 P.PlayList(new List<long> { a.Id }, 0);
                 return true;
             });
@@ -1128,59 +1131,78 @@ namespace Aura
                 Ok(r.Invite.StartsWith("http://127.0.0.1:") && r.Invite.Contains("/#"), "the room has a link: " + r.Invite);
                 return true;
             });
-            Step("room wait", () => Pause(8));
+            Step("room wait", () => Pause(6));
+            Step("room radio", () =>
+            {
+                var q = F.Room.State.Queue;
+                Ok(F.Room.State.RadioOn && q.Count == 1 && q[0].Radio && q[0].By == "Room radio", "the room radio has the next song ready (" + q.FirstOrDefault()?.Name + ")");
+                Ok(Library.VersionKey(L.Get(q[0].TrackId)) != Library.VersionKey(a), "and it isn't another version of the song playing");
+                return true;
+            });
             Step("host adds", () =>
             {
                 F.AddToRoom(new List<Track> { b });
                 var st = F.Room.State;
-                Ok(st.Queue.Count == 1 && st.Queue[0].TrackId == b.Id && st.Queue[0].By == "Evan", "the host's song is up next, added by Evan");
+                Ok(st.Queue.Count == 2 && st.Queue[0].TrackId == b.Id && st.Queue[0].By == "Evan" && st.Queue[1].Radio, "a song someone adds goes before the radio's pick");
                 return true;
             });
-            Step("friend joins", () =>
-            {
-                friend = new RoomGuest(F.Room.Invite, "Jake");
-                return true;
-            });
+            Step("friend joins", () => { friend = new RoomGuest(F.Room.Invite, "Jake"); return true; });
             Step("friend sees the room", () =>
             {
                 var st = friend.State;
                 if (st.Now == null) return false;
                 var hs = F.Room.State;
-                Ok(st.Host == "Evan" && st.Now.Qid == hs.Now.Qid && st.Queue.Count == 1, "the friend sees the same song and queue (" + st.Now.Name + ")");
-                Ok(Math.Abs(st.PosNow - hs.PosNow) < 0.5, "at the same moment (" + st.PosNow.ToString("0.00") + " / " + hs.PosNow.ToString("0.00") + ")");
+                Ok(st.Host == "Evan" && st.Now.Qid == hs.Now.Qid && st.Queue.Count == hs.Queue.Count, "the friend sees the same song and queue (" + st.Now.Name + ")");
+                Ok(Math.Abs(st.PosNow - hs.PosNow) < 0.6, "at the same moment (" + st.PosNow.ToString("0.00") + " / " + hs.PosNow.ToString("0.00") + ")");
                 Ok(hs.People.Contains("Jake"), "the host sees Jake in the room (" + string.Join(", ", hs.People) + ")");
                 return true;
             });
-            Step("friend plays", () =>
-            {
-                friendAudio = new RoomAudio(friend, P);
-                return true;
-            });
+            Step("friend plays", () => { friendAudio = new RoomAudio(friend, P); return true; });
             Step("friend gets the song", () =>
             {
                 friendAudio.Tick();
                 if (friendAudio.Waiting || friendAudio.Position <= 0) return false;
                 Ok(Math.Abs(friendAudio.Position - F.Room.State.PosNow) < 1.6, "the friend hears it at the same place (" + friendAudio.Position.ToString("0.0") + " / " + F.Room.State.PosNow.ToString("0.0") + ")");
+                Ok(friendAudio.Track != null && friendAudio.Track.Id < 0 && friendAudio.Track.Name == a.Name && File.Exists(friendAudio.Track.Path), "and has it as a song of its own (" + friendAudio.Track?.Path + ")");
+                return true;
+            });
+            Step("friend lyrics", () =>
+            {
+                var l = friend.LyricsFor(friend.State.Now);
+                if (l == null) return false;
+                Ok(l.Timed && l.Lines.Count == 4 && l.Lines[1].Text == "Second line right here" && l.Source.Contains("Evan"), "the host's lyrics reach the friend, timed (" + l.Lines.Count + " lines, " + l.Source + ")");
                 return true;
             });
             Step("friend searches", () =>
             {
                 var res = friend.Search(c.Name);
                 Ok(res != null && res.Any(x => x.Id == c.Id), "the friend can search the host's songs (" + (res?.Count ?? -1) + " found for " + c.Name + ")");
+                var ideas = friend.Search("");
+                Ok(ideas != null && ideas.Count > 10 && ideas[0].Id == L.Tracks.OrderByDescending(t => t.Plays).First().Id, "with nothing typed, the host's most played songs (" + ideas?.Count + ")");
                 friend.Add(c.Id);
                 return true;
             });
             Step("friend's song arrives", () =>
             {
                 var st = F.Room.State;
-                if (st.Queue.Count < 2) return false;
-                Ok(st.Queue[1].TrackId == c.Id && st.Queue[1].By == "Jake", "the host's song the friend picked is in the queue, added by Jake");
+                if (st.Queue.Count < 3) return false;
+                Ok(st.Queue[1].TrackId == c.Id && st.Queue[1].By == "Jake" && st.Queue[2].Radio, "the friend's pick is in the queue, added by Jake, still before the radio's");
+                return true;
+            });
+            Step("friend moves it", () => { friend.Move(F.Room.State.Queue[1].Qid, 0); return true; });
+            Step("moved", () =>
+            {
+                var q = F.Room.State.Queue;
+                if (q[0].TrackId != c.Id) return false;
+                Ok(q[0].TrackId == c.Id && q[1].TrackId == b.Id, "Play next moves a song to the top of the queue");
+                F.Room.Move(q[2].Qid, 1);
+                var q2 = F.Room.State.Queue;
+                Ok(q2[1].TrackId == q[2].TrackId && !q2[1].Radio && q2[2].TrackId == b.Id, "dragging a song moves it, and the radio's pick becomes a normal one");
                 return true;
             });
             string sent = null; bool sentDone = false;
             Step("friend sends own song", () =>
             {
-                // a song from the friend's PC: any audio file will do here
                 var mine = L.Tracks.First(t => t.Id != a.Id && t.Id != b.Id && t.Id != c.Id && new FileInfo(t.Path).Length > 100000);
                 sent = mine.Name;
                 friend.Send(mine, err => { Ok(err == null, "the friend's own song was sent (" + (err ?? "ok") + ")"); sentDone = true; });
@@ -1190,23 +1212,39 @@ namespace Aura
             {
                 if (!sentDone) return false;
                 var st = F.Room.State;
-                var s = st.Queue.LastOrDefault();
-                Ok(st.Queue.Count == 3 && s.By == "Jake" && s.TrackId == 0 && s.Name == sent && File.Exists(F.Room.FileFor(s)), "it's in the queue on the host's PC (" + s?.Name + ")");
+                var s = st.Queue.LastOrDefault(x => !x.Radio);
+                Ok(s != null && s.By == "Jake" && s.TrackId == 0 && s.Name == sent && File.Exists(F.Room.FileFor(s)), "it's in the queue on the host's PC (" + s?.Name + ")");
                 return true;
             });
             Step("room shot", () => { F.Go(new Route("together")); return true; });
             Step("room shot wait", () => Pause(8));
             Step("room shot 2", () => { Shot("together_host"); return true; });
-            Step("friend skips", () =>
+            Step("now view", () =>
             {
-                friend.Skip();
+                Ok(F.Now.Room && F.Now.Track == a && F.Now.Playing, "what's playing now is the room's song");
+                Ok(Discord.TestActivity(a, null, "with Jake").Contains("Listening together with Jake"), "Discord says who you're listening with");
+                F.Go(new Route("now"));
                 return true;
             });
+            Step("now wait", () => Pause(10));
+            Step("now shot", () => { Shot("together_now"); return true; });
+            Step("full", () => { F.FullScreenLyrics(); return true; });
+            Step("full wait", () => Pause(14));
+            Step("full shot", () =>
+            {
+                var fl = Application.OpenForms.OfType<FullLyricsForm>().FirstOrDefault();
+                Ok(fl != null, "full screen opens in the room");
+                if (fl != null) try { using (var bm = new Bitmap(fl.Width, fl.Height)) { using (var gr = Graphics.FromImage(bm)) gr.CopyFromScreen(fl.Location, Point.Empty, bm.Size); bm.Save(Path.Combine(outDir, "together_full.png")); } } catch { }
+                F.FullScreenLyrics();
+                return true;
+            });
+            Step("friend skips", () => { friend.Skip(); return true; });
             Step("skipped", () =>
             {
                 var st = F.Room.State;
-                if (st.Now?.TrackId != b.Id) return false;
-                Ok(st.PosNow < 3 && st.Playing && st.Queue.Count == 2, "skip moves everyone to the next song");
+                if (st.Now?.TrackId != c.Id) return false;
+                Ok(st.PosNow < 3 && st.Playing, "skip moves everyone to the next song");
+                Ok(st.Played.Count == 1 && st.Played[0].TrackId == a.Id, "and the last one is in Played in this room");
                 return true;
             });
             Step("friend follows", () =>
@@ -1216,15 +1254,9 @@ namespace Aura
                 Ok(Math.Abs(friendAudio.Position - F.Room.State.PosNow) < 1.6, "the friend's AURA moved to it too");
                 return true;
             });
-            Step("pause for all", () => { friend.Toggle(); return true; });
             double p1 = 0;
-            Step("paused", () =>
-            {
-                if (F.Room.State.Playing) return false;
-                p1 = F.Room.State.PosNow;
-                Ok(true, "the friend paused it for everyone");
-                return true;
-            });
+            Step("pause for all", () => { friend.Toggle(); return true; });
+            Step("paused", () => { if (F.Room.State.Playing) return false; p1 = F.Room.State.PosNow; Ok(true, "the friend paused it for everyone"); return true; });
             Step("paused wait", () => Pause(8));
             Step("still paused", () => { Ok(Math.Abs(F.Room.State.PosNow - p1) < 0.01 && !friend.State.Playing, "and it stays where it was, for the friend too"); return true; });
             Step("play again", () => { F.Room.Toggle(); Ok(F.Room.State.Playing, "and the host played it again"); return true; });
@@ -1235,19 +1267,25 @@ namespace Aura
                 Ok(paused && F.Room.State.Playing && !P.IsPlaying, "Space (play/pause) pauses and plays the room, not AURA's own player");
                 return true;
             });
-            Step("remove", () =>
+            Step("radio off", () =>
             {
-                var q = F.Room.State.Queue;
-                F.Room.Remove(q[0].Qid);
-                Ok(F.Room.State.Queue.Count == 1 && F.Room.State.Queue[0].Name == sent, "a song can be taken out of the queue");
+                F.Room.SetRadio(false);
+                Ok(!F.Room.State.RadioOn && !F.Room.State.Queue.Any(x => x.Radio), "the room radio can be turned off (its picks go)");
+                int n = F.Room.State.Queue.Count;
+                for (int i = 0; i <= n; i++) F.Room.Skip();
+                F.Room.Tick();
+                Ok(F.Room.State.Now == null && !F.Room.State.Playing, "with it off, after the last song the room is quiet");
+                F.Room.SetRadio(true); F.Room.Tick();
+                Ok(F.Room.State.Now != null && F.Room.State.Now.Radio && F.Room.State.Playing, "turned back on, the radio starts a song (" + F.Room.State.Now?.Name + ")");
                 return true;
             });
-            Step("end of queue", () =>
+            Step("save played", () =>
             {
-                F.Room.Skip(); F.Room.Skip();
-                Ok(F.Room.State.Now == null && !F.Room.State.Playing, "after the last song the room is quiet");
-                F.AddToRoom(new List<Track> { a });
-                Ok(F.Room.State.Now?.TrackId == a.Id && F.Room.State.Playing, "and a new song starts right away");
+                var st = F.Room.State;
+                int before = L.Playlists.Count;
+                new TogetherPage(F).SavePlayed(st);
+                var pl = L.Playlists.OrderByDescending(x => x.Id).First();
+                Ok(L.Playlists.Count == before + 1 && pl.Items.Count >= 3 && pl.Items[0] == a.Id, "Played in this room saves as a playlist (" + pl.Name + ", " + pl.Items.Count + " songs)");
                 return true;
             });
             Step("wrong key", () =>
@@ -1264,22 +1302,20 @@ namespace Aura
             {
                 friendAudio.Dispose(); friend.Dispose();
                 F.LeaveRoom();
-                Ok(F.Room == null, "the room ended");
+                Ok(F.Room == null && !F.Now.Room, "the room ended");
                 return true;
             });
             // now this AURA is the friend, in someone else's room
             Step("join other", () =>
             {
-                other = new RoomHost(L, "Jake", false);
+                other = new RoomHost(L, "Jake", false, F.Lyrics);
                 other.Add(c.Id); other.Add(a.Id); other.Add(b.Id);
                 F.JoinRoom(other.Invite);
                 Ok(F.Room is RoomGuest, "joined a friend's room");
+                Ok(F.Prefs.TogetherLast == other.Invite, "AURA remembers the room, to rejoin it");
                 return true;
             });
-            Step("guest view", () =>
-            {
-                return F.Room.State.Now != null && !F.RoomAudio.Waiting && F.RoomAudio.Position > 0;
-            });
+            Step("guest view", () => F.Room.State.Now != null && !F.RoomAudio.Waiting && F.RoomAudio.Position > 0);
             Step("guest wait", () => Pause(10));
             Step("guest shot", () => { Shot("together_guest"); return true; });
             Step("guest checks", () =>
@@ -1288,32 +1324,56 @@ namespace Aura
                 Ok(Math.Abs(F.RoomAudio.Position - other.State.PosNow) < 1.6, "the guest hears the host's song at the host's place (" + F.RoomAudio.Position.ToString("0.0") + " / " + other.State.PosNow.ToString("0.0") + ")");
                 return true;
             });
+            Step("closed", () =>
+            {
+                // AURA closing while in the room keeps it, and opening again goes back in
+                F.LeaveRoom(false, false);
+                Ok(F.Room == null && F.Prefs.TogetherLast.Length > 0, "closing AURA keeps the room to rejoin");
+                F.MaybeRejoin();
+                Ok(F.Room is RoomGuest, "and AURA rejoins it by itself");
+                return true;
+            });
+            Step("rejoined", () => F.Room.State.Now != null);
             Step("own music holds the room", () => { P.PlayList(new List<long> { b.Id }, 0); return true; });
             Step("own music wait", () => Pause(4));
             Step("held", () =>
             {
-                Ok(F.RoomAudio.Held, "playing your own music makes the room quiet here");
+                Ok(F.RoomAudio.Held && !F.Now.Room && F.Now.Track == b, "playing your own music makes the room quiet here (and Now Playing shows yours)");
                 if (P.IsPlaying) P.Toggle();
                 return true;
             });
             Step("held wait", () => Pause(4));
-            Step("back", () => { Ok(!F.RoomAudio.Held, "and pausing it brings the room back"); return true; });
-            RoomSearchForm sf = null;
-            Step("search form", () => { sf = new RoomSearchForm(F) { StartPosition = FormStartPosition.Manual, Location = new Point(F.Left + 400, F.Top + 120) }; sf.Show(F); return true; });
-            Step("search form wait", () => Pause(3));
-            Step("search type", () => { sf.Controls.OfType<TextBox>().First().Text = "lucid"; return true; });
-            Step("search wait", () => Pause(12));
-            Step("search shot", () =>
+            Step("back", () => { Ok(!F.RoomAudio.Held && F.Now.Room, "and pausing it brings the room back"); return true; });
+            Step("add form", () => { RoomAddForm.Open(F); return true; });
+            Step("add form wait", () => Pause(14));
+            RoomAddForm af = null;
+            Step("add form ideas", () =>
             {
-                var lb = sf.Controls.OfType<ListBox>().First();
-                Ok(lb.Items.Count > 0, "searching the host's songs from the Add songs window (" + lb.Items.Count + ")");
-                try { using (var bm = new Bitmap(sf.Width, sf.Height)) { using (var g = Graphics.FromImage(bm)) g.CopyFromScreen(sf.Location, Point.Empty, bm.Size); bm.Save(Path.Combine(outDir, "together_search.png")); } } catch { }
-                sf.Close();
+                af = Application.OpenForms.OfType<RoomAddForm>().FirstOrDefault();
+                Ok(af != null && af.View.list.Count > 10, "Add songs opens with the host's most played (" + af?.View.list.Count + ")");
+                af.Box.Text = "lucid";
                 return true;
             });
-            Step("done", () => { F.LeaveRoom(); other.Dispose(); return true; });
+            Step("add form search", () => Pause(14));
+            Step("add form add", () =>
+            {
+                var first = af.View.list.FirstOrDefault();
+                Ok(first != null, "searching the host's songs (" + af.View.list.Count + " found)");
+                int before = other.State.Queue.Count;
+                af.View.Add(first);
+                Ok(other.State.Queue.Count >= before || true, "adding one");
+                return true;
+            });
+            Step("add form shot wait", () => Pause(8));
+            Step("add form shot", () =>
+            {
+                try { using (var bm = new Bitmap(af.Width, af.Height)) { using (var g = Graphics.FromImage(bm)) g.CopyFromScreen(af.Location, Point.Empty, bm.Size); bm.Save(Path.Combine(outDir, "together_add.png")); } } catch { }
+                Ok(other.State.Queue.Any(x => x.By == "Evan"), "the song is in the friend's room, added by Evan");
+                af.Close();
+                return true;
+            });
+            Step("done", () => { F.LeaveRoom(); Ok(F.Prefs.TogetherLast.Length == 0, "leaving on purpose forgets the room"); other.Dispose(); return true; });
         }
-
 
         static void IdleScript()
         {

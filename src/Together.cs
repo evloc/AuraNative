@@ -34,6 +34,7 @@ namespace Aura
         [DataMember] public bool Art;
         [DataMember] public string Ext = ".mp3";
         [DataMember] public long Id;            // search results: the song's id in the host's library
+        [DataMember] public bool Radio;         // picked by the room radio
         public string File;                     // host only: where the song is
         public long TrackId;                    // host only: the library song (0 for a song a friend sent)
         public string Name => Title.Length > 0 ? Title : "Unknown song";
@@ -49,8 +50,57 @@ namespace Aura
         [DataMember] public List<string> People = new List<string>();
         [DataMember] public string Host = "";
         [DataMember] public int V;
+        [DataMember] public List<RoomSong> Played = new List<RoomSong>();   // newest first
+        [DataMember] public bool RadioOn;
         public long At = Clock.Ms;              // when this was true (here)
         public double PosNow => Now == null ? 0 : Math.Min(Now.Dur > 0 ? Now.Dur : double.MaxValue, Playing ? Pos + (Clock.Ms - At) / 1000.0 : Pos);
+    }
+
+    // lyrics on their way from the host to a friend
+    [DataContract]
+    sealed class RoomLyrics
+    {
+        [DataMember] public string Plain = "", Source = "";
+        [DataMember] public List<RoomLine> Lines;
+        [DataContract]
+        public sealed class RoomLine
+        {
+            [DataMember] public double T, End = -1;
+            [DataMember] public string Text = "";
+            [DataMember] public double[] Wt;
+            [DataMember] public string[] Ww;
+        }
+        public static RoomLyrics Of(Lyrics l) => l == null ? null : new RoomLyrics
+        {
+            Plain = l.Plain ?? "", Source = l.Source ?? "",
+            Lines = l.Lines?.Select(x => new RoomLine { T = x.T, End = x.End, Text = x.Text, Wt = x.Words?.Select(w => w.t).ToArray(), Ww = x.Words?.Select(w => w.w).ToArray() }).ToList(),
+        };
+        public Lyrics ToLyrics(string by) => new Lyrics
+        {
+            Plain = Plain ?? "", Source = (Source ?? "") + (by.Length > 0 ? " (from " + by + "'s AURA)" : ""),
+            Lines = Lines?.Select(x => new LyricLine { T = x.T, End = x.End, Text = x.Text ?? "", Words = x.Wt == null || x.Ww == null ? null : x.Wt.Zip(x.Ww, (a, b) => (a, b)).ToList() }).ToList(),
+        };
+    }
+
+    // What you're hearing: the room's song while you're in a room (and not playing your own music),
+    // otherwise AURA's own player. Now Playing, full screen and Discord show this.
+    sealed class NowView
+    {
+        readonly MainForm f;
+        public NowView(MainForm f) { this.f = f; }
+        public bool Room => f.Room != null && f.RoomAudio != null && !f.Player.IsPlaying && f.Room.State.Now != null;
+        public RoomSong RoomSong => Room ? f.Room.State.Now : null;
+        public Track Track => Room ? f.RoomAudio.Track : f.Player.Current;
+        public double Pos => Room ? f.Room.State.PosNow : f.Player.SmoothPosition;
+        public double Duration => Room ? f.Room.State.Now.Dur : f.Player.Duration;
+        public bool Playing => Room ? f.Room.State.Playing : f.Player.IsPlaying;
+        public Lyrics Lyrics => Room ? f.Room.LyricsFor(f.Room.State.Now) : f.Player.Current == null ? null : f.Lyrics.Get(f.Player.Current);
+        public Image Art => Room ? (f.RoomAudio.Track is Track t && Aura.Art.Get(t) is Image i ? i : f.Room.ArtFor(f.Room.State.Now)) : Aura.Art.Get(f.Player.Current);
+        public void Toggle() => f.PlayPause();
+        public void Next() => f.NextSong();
+        public void Prev() { if (!Room) f.Player.Prev(); }
+        public void Seek(double s) { if (!Room) f.Player.Seek(s); }
+        public bool CanSeek => !Room;
     }
 
     static class Clock
@@ -73,6 +123,11 @@ namespace Aura
         void Remove(string qid);
         string FileFor(RoomSong s);             // the file to play, or null while it's on its way
         Image ArtFor(RoomSong s);               // the cover, or null
+        Image CoverOf(long hostTrackId);        // the cover of a song in the host's library (search results), or null
+        Lyrics LyricsFor(RoomSong s);           // the lyrics, or null (or not here yet)
+        Track TrackFor(RoomSong s);             // the song as a Track (the library's, or one made up for the room)
+        void Move(string qid, int to);          // to: its place in the queue (0 = next)
+        void SetRadio(bool on);
         void Tick();                            // called a few times a second
     }
 
@@ -113,6 +168,13 @@ namespace Aura
         }
 
         public static void Clean(string dir) { try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { } }
+
+        // a room song that isn't in this library, as a Track for the pages that show songs (never saved)
+        public static Track TempTrack(RoomSong s, string file) => new Track
+        {
+            Id = -10 - (long)(uint)s.Qid.GetHashCode(), Path = file ?? "", Title = s.Title, Artist = s.Artist, Duration = s.Dur,
+            HasArt = s.Art && file != null && File.Exists(file), Added = Library.Now,
+        };
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -121,6 +183,11 @@ namespace Aura
     sealed class RoomHost : IRoom
     {
         readonly Library lib;
+        readonly LyricsStore lyrics;
+        readonly Func<Track, double> bpm;
+        bool radioOn = true;
+        readonly Random rnd = new Random();
+        readonly Dictionary<string, Track> temps = new Dictionary<string, Track>();
         readonly string me;
         public readonly string Key = Together.NewId();
         readonly object gate = new object();
@@ -138,9 +205,9 @@ namespace Aura
         public string Invite => tunnel?.Url is string u ? u + "/#" + Key : "";
         public string Status => tunnel?.Status ?? "";
 
-        public RoomHost(Library lib, string myName, bool useTunnel = true)
+        public RoomHost(Library lib, string myName, bool useTunnel = true, LyricsStore lyrics = null, Func<Track, double> bpm = null)
         {
-            this.lib = lib; me = myName;
+            this.lib = lib; me = myName; this.lyrics = lyrics; this.bpm = bpm;
             listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             Port = ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -171,9 +238,11 @@ namespace Aura
         void AddLocked(RoomSong s)
         {
             bool idle = NowLocked() == null;
-            items.Add(s);
-            // nothing was playing: this song starts now
-            if (idle) { cur = items.Count - 1; basePos = 0; baseAt = Clock.Ms; playing = true; }
+            // songs people add go before the radio's picks
+            int at = items.Count;
+            if (!s.Radio) while (at - 1 > cur && at - 1 >= 0 && items[at - 1].Radio) at--;
+            items.Insert(at, s);
+            if (idle) { cur = at; basePos = 0; baseAt = Clock.Ms; playing = true; v++; return; }
             v++;
         }
 
@@ -202,7 +271,8 @@ namespace Aura
                     {
                         Now = now, Pos = PosLocked(), Playing = playing && now != null, At = Clock.Ms,
                         Queue = cur + 1 < items.Count ? items.Skip(Math.Max(0, cur + 1)).ToList() : new List<RoomSong>(),
-                        People = names, Host = me, V = v,
+                        People = names, Host = me, V = v, RadioOn = radioOn,
+                        Played = items.Take(Math.Max(0, Math.Min(cur, items.Count))).Reverse().Take(100).ToList(),
                     };
                 }
             }
@@ -214,6 +284,70 @@ namespace Aura
             {
                 var now = NowLocked();
                 if (now != null && playing && PosLocked() >= now.Dur) NextLocked();
+                // the room radio: there's always one more song coming (so friends can fetch it in time)
+                bool emptyQueue = cur + 1 >= items.Count;
+                if (radioOn && emptyQueue && items.Count > 0 && (NowLocked() != null || cur >= items.Count))
+                {
+                    var t = PickRadio();
+                    if (t != null) { var rs = FromTrack(t, "Room radio"); rs.Radio = true; AddLocked(rs); }
+                }
+            }
+        }
+
+        // a song like the last few that played (same artist, album, era, tempo, and the host's favorites),
+        // and not one already in the room (any version of it)
+        Track PickRadio()
+        {
+            var seeds = items.Where(x => x.TrackId != 0).Reverse().Take(6).Select(x => lib.Get(x.TrackId)).Where(t => t != null).ToList();
+            var taken = new HashSet<string>(items.Where(x => x.TrackId != 0).Select(x => lib.Get(x.TrackId)).Where(t => t != null).Select(Library.VersionKey));
+            if (seeds.Count == 0) seeds = lib.Tracks.Where(t => t.Fav || t.Plays > 2).OrderBy(_ => rnd.Next()).Take(6).ToList();
+            var artists = new HashSet<string>(seeds.Select(t => t.ArtistKey));
+            var albums = new HashSet<string>(seeds.Select(t => t.AlbumKey));
+            var eras = new HashSet<string>(seeds.Where(t => t.Era.Length > 0).Select(t => t.Era.ToLowerInvariant()));
+            var tempos = bpm == null ? new List<double>() : seeds.Select(bpm).Where(b => b > 0).ToList();
+            Track best = null; double bestS = double.MinValue;
+            foreach (var t in lib.Tracks)
+            {
+                if (t.Duration > 0 && t.Duration < 60) continue;          // snippets
+                var k = Library.VersionKey(t);
+                if (k.Length > 0 && taken.Contains(k)) continue;
+                double sc = 0.3;
+                if (artists.Contains(t.ArtistKey)) sc += 2;
+                if (albums.Contains(t.AlbumKey)) sc += 1.5;
+                if (t.Era.Length > 0 && eras.Contains(t.Era.ToLowerInvariant())) sc += 2;
+                if (tempos.Count > 0) { double b = bpm(t); if (b > 0 && tempos.Any(x => Math.Abs(x - b) / x < 0.06)) sc += 1.5; }
+                if (t.Fav) sc += 1;
+                if (t.Rating >= 4) sc += 1;
+                if (t.Plays > 0) sc += Math.Min(1, t.Plays / 10.0);
+                sc *= 0.55 + rnd.NextDouble() * 0.9;
+                if (sc > bestS) { bestS = sc; best = t; }
+            }
+            return best;
+        }
+
+        public void SetRadio(bool on)
+        {
+            lock (gate)
+            {
+                radioOn = on;
+                // off: the radio's picks that haven't started go
+                if (!on) for (int i = items.Count - 1; i > cur; i--) if (items[i].Radio) items.RemoveAt(i);
+                v++;
+            }
+        }
+
+        public void Move(string qid, int to)
+        {
+            lock (gate)
+            {
+                int i = items.FindIndex(x => x.Qid == qid);
+                if (i <= cur) return;                   // only songs still to come
+                var s = items[i];
+                items.RemoveAt(i);
+                s.Radio = false;                        // somebody chose its place now
+                int at = Math.Max(cur + 1, Math.Min(items.Count, cur + 1 + Math.Max(0, to)));
+                items.Insert(at, s);
+                v++;
             }
         }
 
@@ -256,15 +390,33 @@ namespace Aura
         public List<RoomSong> Search(string q)
         {
             q = (q ?? "").Trim();
-            if (q.Length == 0) return new List<RoomSong>();
-            var sq = new SearchQuery(q, lib, null);
-            return lib.Tracks.Where(sq.Matches).OrderByDescending(t => t.Plays).ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase).Take(60)
+            // nothing typed: the host's most played, as ideas
+            IEnumerable<Track> found;
+            if (q.Length == 0) found = lib.Tracks.Where(t => t.Plays > 0 || t.Fav).OrderByDescending(t => t.Plays).ThenByDescending(t => t.Fav).Take(40);
+            else { var sq = new SearchQuery(q, lib, null); found = lib.Tracks.Where(sq.Matches).OrderByDescending(t => t.Plays).ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase).Take(60); }
+            return found
                 .Select(t => new RoomSong { Id = t.Id, Title = t.Name, Artist = t.Artist, Dur = t.Duration, Art = t.HasArt }).ToList();
         }
 
         RoomSong Find(string qid) { lock (gate) return items.FirstOrDefault(s => s.Qid == qid); }
 
         public string FileFor(RoomSong s) => Find(s?.Qid)?.File;
+
+        public Track TrackFor(RoomSong s)
+        {
+            var it = Find(s?.Qid);
+            if (it == null) return null;
+            if (it.TrackId != 0) return lib.Get(it.TrackId);
+            lock (temps) { if (!temps.TryGetValue(it.Qid, out var t)) temps[it.Qid] = t = Together.TempTrack(it, it.File); return t; }
+        }
+
+        public Lyrics LyricsFor(RoomSong s)
+        {
+            var t = TrackFor(s);
+            try { return t == null || lyrics == null ? null : lyrics.Get(t); } catch { return null; }
+        }
+
+        public Image CoverOf(long id) => Art.Get(lib.Get(id));
 
         public Image ArtFor(RoomSong s)
         {
@@ -301,7 +453,8 @@ namespace Aura
             {
                 TcpClient c;
                 try { c = listener.AcceptTcpClient(); } catch { if (closed) return; Thread.Sleep(50); continue; }
-                ThreadPool.QueueUserWorkItem(_ => { try { Serve(c); } catch (Exception e) { if (!closed) App.Log("room: " + e.Message); } finally { try { c.Close(); } catch { } } });
+                // a thread of its own for each request: a song being sent can take a while
+                new Thread(() => { try { Serve(c); } catch (Exception e) { if (!closed) App.Log("room: " + e.Message); } finally { try { c.Close(); } catch { } } }) { IsBackground = true, Name = "room request" }.Start();
             }
         }
 
@@ -358,12 +511,28 @@ namespace Aura
                 case "/api/skip": Skip(); Reply(ns, 200, "text/plain", "ok"); return;
                 case "/api/toggle": Toggle(); Reply(ns, 200, "text/plain", "ok"); return;
                 case "/api/remove": Remove(q.TryGetValue("qid", out var rq) ? rq : ""); Reply(ns, 200, "text/plain", "ok"); return;
+                case "/api/move": Move(q.TryGetValue("qid", out var mq) ? mq : "", int.TryParse(q.TryGetValue("to", out var mt) ? mt : "0", out var to) ? to : 0); Reply(ns, 200, "text/plain", "ok"); return;
+                case "/api/radio": SetRadio(q.TryGetValue("on", out var ro) && ro == "1"); Reply(ns, 200, "text/plain", "ok"); return;
+                case "/api/cover":
+                    {
+                        byte[] pic = null;
+                        try { var ct = lib.Get(long.TryParse(q.TryGetValue("id", out var cid) ? cid : "", out var cv) ? cv : 0); if (ct != null && ct.HasArt) pic = Tags.Read(ct.Path, true).Picture; } catch { }
+                        if (pic == null || pic.Length == 0) { Reply(ns, 404, "text/plain", "no cover"); return; }
+                        Reply(ns, 200, pic.Length > 3 && pic[0] == 0x89 ? "image/png" : "image/jpeg", pic);
+                        return;
+                    }
                 case "/api/upload":
                     if (method != "POST" || got < len || len == 0) { Reply(ns, 400, "text/plain", "the song didn't arrive"); return; }
                     double.TryParse(q.TryGetValue("dur", out var ds) ? ds : "0", System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dur);
                     var err = Receive(body, q.TryGetValue("title", out var ti) ? ti : "", q.TryGetValue("artist", out var ar) ? ar : "", dur, q.TryGetValue("ext", out var ex) ? ex : "", who);
                     Reply(ns, err == null ? 200 : 415, "text/plain", err ?? "ok");
                     return;
+            }
+            if (path.StartsWith("/lyrics/"))
+            {
+                var it = Find(path.Substring(8));
+                Reply(ns, 200, "application/json", it == null ? "null" : Together.Json(RoomLyrics.Of(LyricsFor(it)) ?? new RoomLyrics { Plain = "", Lines = null, Source = "none" }));
+                return;
             }
             if (path.StartsWith("/song/"))
             {
@@ -422,6 +591,7 @@ namespace Aura
         int fails; bool everJoined;
         readonly Thread poller;
         readonly HashSet<string> fetching = new HashSet<string>();
+        readonly Dictionary<string, long> failedAt = new Dictionary<string, long>();
         readonly Dictionary<string, Image> art = new Dictionary<string, Image>();
         public bool IsHost => false;
         public string Invite { get; }
@@ -433,6 +603,9 @@ namespace Aura
         {
             var p = Together.ParseInvite(invite) ?? throw new ArgumentException("That isn't a room link");
             url = p.url; key = p.key; this.myName = myName;
+            // .NET talks to one site over 2 connections unless told otherwise: the room's songs, covers and
+            // what's playing would wait in line behind each other
+            if (ServicePointManager.DefaultConnectionLimit < 12) ServicePointManager.DefaultConnectionLimit = 12;
             Invite = url + "/#" + key;
             poller = new Thread(Poll) { IsBackground = true, Name = "room guest" };
             poller.Start();
@@ -459,7 +632,7 @@ namespace Aura
                     var st = Net.Json<RoomState>(Get(U("/api/state")));
                     // the host's clock was read about halfway through the trip
                     st.At = (t0 + Clock.Ms) / 2;
-                    st.Queue = st.Queue ?? new List<RoomSong>(); st.People = st.People ?? new List<string>();
+                    st.Queue = st.Queue ?? new List<RoomSong>(); st.People = st.People ?? new List<string>(); st.Played = st.Played ?? new List<RoomSong>();
                     state = st; fails = 0; everJoined = true;
                     status = "";
                     // get the next song ready before it starts
@@ -497,7 +670,95 @@ namespace Aura
         public void Skip() => Fire("/api/skip");
         public void Toggle() => Fire("/api/toggle");
         public void Remove(string qid) => Fire("/api/remove", "&qid=" + Uri.EscapeDataString(qid));
+        public void Move(string qid, int to) => Fire("/api/move", "&qid=" + Uri.EscapeDataString(qid) + "&to=" + to);
+        public void SetRadio(bool on) => Fire("/api/radio", "&on=" + (on ? "1" : "0"));
         public void Tick() { }
+
+        readonly Dictionary<string, Track> temps = new Dictionary<string, Track>();
+        public Track TrackFor(RoomSong s)
+        {
+            if (s == null) return null;
+            var file = FileFor(s);
+            lock (temps)
+            {
+                if (temps.TryGetValue(s.Qid, out var t) && (t.Path.Length > 0 || file == null)) return t;
+                return temps[s.Qid] = Together.TempTrack(s, file);
+            }
+        }
+
+        // the host's lyrics for a song (theirs may have been found or timed by their AURA), fetched once
+        readonly Dictionary<string, Lyrics> lyr = new Dictionary<string, Lyrics>();
+        public Lyrics LyricsFor(RoomSong s)
+        {
+            if (s == null) return null;
+            lock (lyr) { if (lyr.TryGetValue(s.Qid, out var l)) return l; lyr[s.Qid] = null; }
+            var host = state.Host ?? "";
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                Lyrics got = null;
+                for (int attempt = 0; attempt < 3 && got == null && !closed; attempt++)
+                {
+                    try
+                    {
+                        var rl = Net.Json<RoomLyrics>(Get(U("/lyrics/" + s.Qid), 15000));
+                        if (rl != null && (rl.Plain.Trim().Length > 0 || rl.Lines?.Count > 0)) got = rl.ToLyrics(host);
+                        break;
+                    }
+                    catch { Thread.Sleep(2000); }
+                }
+                lock (lyr) lyr[s.Qid] = got;
+                if (got != null) LyricsArrived?.Invoke();
+            });
+            return null;
+        }
+        public event Action LyricsArrived;
+
+        // covers for the Add songs list: fetched in order, a few at a time
+        readonly Queue<Action> coverJobs = new Queue<Action>();
+        int coverWorkers;
+        void CoverJob(Action a)
+        {
+            lock (coverJobs)
+            {
+                coverJobs.Enqueue(a);
+                if (coverWorkers >= 3) return;
+                coverWorkers++;
+            }
+            new Thread(() =>
+            {
+                while (!closed)
+                {
+                    Action next;
+                    lock (coverJobs) { if (coverJobs.Count == 0) { coverWorkers--; return; } next = coverJobs.Dequeue(); }
+                    try { next(); } catch { }
+                }
+                lock (coverJobs) coverWorkers--;
+            }) { IsBackground = true, Name = "room covers" }.Start();
+        }
+
+        public Image CoverOf(long id)
+        {
+            string key = "id:" + id;
+            lock (art) { if (art.TryGetValue(key, out var im)) return im; art[key] = null; }
+            CoverJob(() =>
+            {
+                try
+                {
+                    var req = (HttpWebRequest)WebRequest.Create(U("/api/cover", "&id=" + id));
+                    req.UserAgent = Net.AppUA; req.Timeout = 15000;
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var ms = new MemoryStream())
+                    {
+                        resp.GetResponseStream().CopyTo(ms); ms.Position = 0;
+                        Bitmap b;
+                        using (var src = Image.FromStream(ms)) b = new Bitmap(src, new Size(Math.Min(160, src.Width), Math.Min(160, src.Height)));
+                        lock (art) { if (closed) b.Dispose(); else art[key] = b; }
+                    }
+                }
+                catch { }
+            });
+            return null;
+        }
 
         public void Send(Track t, Action<string> done)
         {
@@ -535,7 +796,11 @@ namespace Aura
             var ext = Tags.Extensions.Contains((s.Ext ?? "").ToLowerInvariant()) ? s.Ext.ToLowerInvariant() : ".mp3";
             var file = Path.Combine(dir, s.Qid + ext);
             if (File.Exists(file)) return file;
-            lock (fetching) { if (!fetching.Add(s.Qid)) return null; }
+            lock (fetching)
+            {
+                if (failedAt.TryGetValue(s.Qid, out var when) && Clock.Ms - when < 3000) return null;   // try again in a moment
+                if (!fetching.Add(s.Qid)) return null;
+            }
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
@@ -549,7 +814,7 @@ namespace Aura
                     using (var f = File.Create(part)) rs.CopyTo(f, 81920);
                     if (!closed) File.Move(part, file);
                 }
-                catch (Exception e) { App.Log("room song: " + e.Message); }
+                catch (Exception e) { App.Log("room song: " + e.Message); lock (fetching) failedAt[s.Qid] = Clock.Ms; }
                 finally { if (Downloading == s.Qid) Downloading = null; lock (fetching) fetching.Remove(s.Qid); }
             });
             return null;
@@ -604,6 +869,7 @@ namespace Aura
         public bool Held;                       // paused here because you're playing your own music
         public bool Waiting;                    // the song is still on its way
         public double Position => engine != null && loaded != null ? engine.Position : 0;
+        public Track Track { get; private set; }  // what's playing in the room, as a song (null while it's on its way)
         public string Loaded => loaded;
 
         public RoomAudio(IRoom room, Player player)
@@ -621,7 +887,7 @@ namespace Aura
             if (now == null || Held)
             {
                 if (on) { engine.Pause(); on = false; }
-                if (now == null && loaded != null) { engine.Unload(); loaded = null; }
+                if (now == null && loaded != null) { engine.Unload(); loaded = null; Track = null; }
                 Waiting = false;
                 return;
             }
@@ -633,6 +899,7 @@ namespace Aura
                 if (file == null) { if (on) { engine.Pause(); on = false; } return; }
                 if (!engine.Load(file)) { App.Log("room: couldn't play " + now.Name); loaded = now.Qid; return; }
                 loaded = now.Qid; on = false;
+                Track = room.TrackFor(now);
                 engine.Volume = player.Volume;
                 engine.Position = want;
             }

@@ -77,7 +77,7 @@ namespace Aura
 
         void CloseMore()
         {
-            LeaveRoom(false);
+            LeaveRoom(false, false);
             Sound?.Stop();
             try { smtc?.Dispose(); } catch { }
             taskbar?.Dispose();

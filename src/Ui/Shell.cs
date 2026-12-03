@@ -37,6 +37,7 @@ namespace Aura
         bool CanBack { get; }
         bool CanForward { get; }
         Route Current { get; }
+        NowView Now { get; }
         void Toast(string msg);
         void TrackMenu(IList<Track> tracks, Point screen, TrackContext ctx);
         void AddFolder();

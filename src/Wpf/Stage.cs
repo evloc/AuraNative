@@ -85,13 +85,13 @@ namespace Aura.Wpf
             switch (e.Key)
             {
                 case Key.Escape: case Key.F11: Close(); break;
-                case Key.Space: P.Toggle(); break;
-                case Key.Left: P.Seek(P.Position - 5); break;
-                case Key.Right: P.Seek(P.Position + 5); break;
+                case Key.Space: shell.Now.Toggle(); break;
+                case Key.Left: shell.Now.Seek(shell.Now.Pos - 5); break;
+                case Key.Right: shell.Now.Seek(shell.Now.Pos + 5); break;
                 case Key.Up: P.Volume += 5; break;
                 case Key.Down: P.Volume -= 5; break;
-                case Key.N: P.Next(); break;
-                case Key.P: P.Prev(); break;
+                case Key.N: shell.Now.Next(); break;
+                case Key.P: shell.Now.Prev(); break;
                 case Key.H: scene.HideUi = !scene.HideUi; break;
                 default: return;
             }

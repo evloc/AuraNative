@@ -28,13 +28,13 @@ namespace Aura
                 switch (e.KeyCode)
                 {
                     case Keys.Escape: case Keys.F11: Close(); break;
-                    case Keys.Space: shell.Player.Toggle(); break;
-                    case Keys.Left: shell.Player.Seek(shell.Player.Position - 5); break;
-                    case Keys.Right: shell.Player.Seek(shell.Player.Position + 5); break;
+                    case Keys.Space: shell.Now.Toggle(); break;
+                    case Keys.Left: shell.Now.Seek(shell.Now.Pos - 5); break;
+                    case Keys.Right: shell.Now.Seek(shell.Now.Pos + 5); break;
                     case Keys.Up: shell.Player.Volume += 5; break;
                     case Keys.Down: shell.Player.Volume -= 5; break;
-                    case Keys.N: shell.Player.Next(); break;
-                    case Keys.P: shell.Player.Prev(); break;
+                    case Keys.N: shell.Now.Next(); break;
+                    case Keys.P: shell.Now.Prev(); break;
                     case Keys.H: view.Scene.HideUi = !view.Scene.HideUi; break;
                     default: return;
                 }

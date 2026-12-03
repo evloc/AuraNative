@@ -26,13 +26,14 @@ namespace Aura
             {
                 minimized = FindForm()?.WindowState == FormWindowState.Minimized;
                 // with the graphics-card lyrics, the page itself only needs the waveform moving now and then
-                tick.Interval = UsingHost && shell.Player.IsPlaying ? 120 : 250;
+                bool on = shell.Now.Playing;
+                tick.Interval = UsingHost && on ? 120 : 250;
                 // with the graphics-card lyrics only the waveform strip moves: repaint just that, not the whole page
-                if (UsingHost && shell.Player.IsPlaying && waveStrip.Height > 0) Invalidate(Rectangle.Round(waveStrip));
-                else if (!shell.Player.IsPlaying || UsingHost) Invalidate();
+                if (UsingHost && on && waveStrip.Height > 0 && !shell.Now.Room) Invalidate(Rectangle.Round(waveStrip));
+                else if (!on || UsingHost) Invalidate();
             };
             tick.Start();
-            frames = new FrameClock(this, () => Visible && shell.Player.IsPlaying && FullLyricsForm.Open == 0 && !Minimized && !UsingHost);
+            frames = new FrameClock(this, () => Visible && shell.Now.Playing && FullLyricsForm.Open == 0 && !Minimized && !UsingHost);
 #if WPF
             if (Aura.Wpf.WpfUi.Available)
             {
@@ -43,8 +44,8 @@ namespace Aura
                     if (sharedHost == null || sharedHost.IsDisposed) sharedHost = new Aura.Wpf.LyricsHost();
                     host = sharedHost;
                     host.Visible = false;
-                    host.Position = () => shell.Player.SmoothPosition;
-                    host.View.Seek = sec => shell.Player.Seek(sec);
+                    host.Position = () => shell.Now.Pos;
+                    host.View.Seek = sec => shell.Now.Seek(sec);
                     Controls.Add(host);
                 }
                 catch (Exception e) { Aura.Wpf.WpfUi.Failed(e); host = null; }
@@ -77,7 +78,7 @@ namespace Aura
                     if (backdrop != null) host.SetBackground(backdrop, area); else host.SetSolid(Theme.Bg);
                 }
                 if (!host.Visible) { host.Visible = true; host.StepOnce(); }
-                bool run = shell.Player.IsPlaying && !Minimized && FullLyricsForm.Open == 0 && !Aura.Wpf.WpfUi.StageOpen;
+                bool run = shell.Now.Playing && !Minimized && FullLyricsForm.Open == 0 && !Aura.Wpf.WpfUi.StageOpen;
                 host.Run(run);
                 if (!run) host.StepOnce();
                 return true;
@@ -93,10 +94,13 @@ namespace Aura
 
         public void Reload()
         {
-            shown = shell.Player.Current;
-            pane.Set(shown == null ? null : shell.Lyrics.Get(shown), shown?.Id ?? -1);
+            var n = shell.Now;
+            shown = n.Track;
+            shownLyrics = shown == null ? null : n.Lyrics;
+            pane.Set(shownLyrics, shown?.Id ?? -1);
             Invalidate();
         }
+        Lyrics shownLyrics;
 
         protected override void Dispose(bool disposing)
         {
@@ -145,8 +149,10 @@ namespace Aura
 
         protected override void Draw(Graphics g, RectangleF view)
         {
-            var t = shell.Player.Current;
-            if (t != shown) Reload();
+            var nv = shell.Now;
+            var t = nv.Track;
+            if (t != shown || (t != null && nv.Lyrics != shownLyrics)) Reload();
+            if (nv.Room) { DrawRoom(g, nv, t); return; }
             if (t == null)
             {
                 HideHost();
@@ -297,6 +303,67 @@ namespace Aura
             pane.Stage = false;
             pane.Glow = Theme.Mix(Theme.AccentTarget, Color.White, 0.4f);
             pane.Draw(g, lyricsArea, shell.Player.SmoothPosition, this, sec => shell.Player.Seek(sec));
+        }
+
+        // in a Listen together room: the room's song, its cover and lyrics (no versions, waveform or rating:
+        // the song may not be in your library)
+        void DrawRoom(Graphics g, NowView n, Track t)
+        {
+            var rs = n.RoomSong;
+            if (t != null) DrawBackdrop(g, t);
+            else using (var b = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Theme.Alpha(Theme.Accent, 70), Theme.Bg, 60f)) g.FillRectangle(b, 0, 0, Width, Height);
+            waveStrip = RectangleF.Empty;
+            float H = Height;
+            bool wide = Width >= Theme.F(860);
+            float pad = Theme.F(44);
+            float colW = wide ? Math.Min(Theme.F(400), Width * 0.36f) : Math.Min(Theme.F(170), Width * 0.3f);
+            float infoH = Theme.F(200);
+            float art = wide ? Math.Max(Theme.F(160), Math.Min(colW, H - infoH - Theme.F(56))) : colW;
+            float top = wide ? Math.Max(Theme.F(28), (H - art - infoH) / 2) : Theme.F(28);
+            var ar = new RectangleF(pad, top, art, art);
+            for (int i = 4; i >= 1; i--) Theme.Fill(g, Theme.Alpha(Color.Black, 28), new RectangleF(ar.X - i * 3, ar.Y + i * 4, ar.Width + i * 6, ar.Height + i * 4), Theme.F(14) + i * 3);
+            var img = n.Art;
+            if (img != null) Theme.Image(g, img, ar, Theme.F(12)); else Theme.NoArt(g, ar, Theme.F(12), rs.Qid.GetHashCode());
+            float tx = wide ? pad : ar.Right + Theme.F(24), ty = wide ? ar.Bottom + Theme.F(22) : top + Theme.F(4), tw = wide ? colW : Width - tx - pad;
+            Theme.Write(g, "LISTEN TOGETHER  ·  ADDED BY " + rs.By.ToUpperInvariant(), Theme.Font(11.5f, FontStyle.Regular, true), Theme.AccentText, new RectangleF(tx, ty, tw, Theme.F(20)));
+            ty += Theme.F(22);
+            Theme.Write(g, rs.Name, Theme.Font(26, FontStyle.Bold), Theme.Text, new RectangleF(tx, ty, tw, Theme.F(36)));
+            ty += Theme.F(38);
+            Theme.Write(g, rs.Artist.Length > 0 ? rs.Artist : "Unknown artist", Theme.Font(15), Theme.Sub, new RectangleF(tx, ty, tw, Theme.F(24)));
+            ty += Theme.F(34);
+            // the room's progress (everyone hears the same place, so there's no seeking)
+            double dur = Math.Max(1, n.Duration), pos = n.Pos;
+            var bar = new RectangleF(tx, ty, tw, Theme.F(4));
+            Theme.Fill(g, Theme.Alpha(Color.White, 40), bar, Theme.F(2));
+            Theme.Fill(g, Theme.AccentText, new RectangleF(bar.X, bar.Y, (float)(bar.Width * Math.Min(1, pos / dur)), bar.Height), Theme.F(2));
+            Theme.Write(g, Theme.Time(pos), Theme.Font(11.5f), Theme.Faint, new RectangleF(tx, ty + Theme.F(8), Theme.F(60), Theme.F(18)));
+            Theme.Write(g, Theme.Time(dur), Theme.Font(11.5f), Theme.Faint, new RectangleF(tx + tw - Theme.F(60), ty + Theme.F(8), Theme.F(60), Theme.F(18)), Theme.Right);
+            ty += Theme.F(36);
+            float bx = tx;
+            PlayButton(g, "rplay", new RectangleF(bx, ty, Theme.F(40), Theme.F(40)), n.Playing, n.Toggle, n.Playing ? "Pause, for everyone in the room (Space)" : "Play, for everyone in the room (Space)");
+            bx += Theme.F(48);
+            IconButton(g, "rnext", new RectangleF(bx, ty + Theme.F(3), Theme.F(34), Theme.F(34)), "next", n.Next, "Skip, for everyone in the room");
+            bx += Theme.F(44);
+            var l = shownLyrics;
+            if (l != null) bx = Pill(g, "full", bx, ty + Theme.F(2), "Full screen", shell.FullScreenLyrics, false, "expand", 36, "Full-screen lyrics (F11)").Right + Theme.F(8);
+            Pill(g, "room", bx, ty + Theme.F(2), "The room", () => shell.Go(new Route("together")), false, "together", 36, "Who's here, and what's up next");
+
+            lyricsArea = wide ? new RectangleF(pad + colW + Theme.F(70), Theme.F(70), Width - pad - colW - Theme.F(70) - pad, H - Theme.F(100))
+                              : new RectangleF(pad, ty + Theme.F(70), Width - pad * 2, H - ty - Theme.F(100));
+            Theme.Write(g, "LYRICS", Theme.Font(12, FontStyle.Regular, true), Theme.Text, new RectangleF(lyricsArea.X, lyricsArea.Y - Theme.F(40), Theme.F(100), Theme.F(22)));
+            if (t == null || l == null)
+            {
+                HideHost();
+                bool waiting = t == null;
+                Theme.Write(g, waiting ? "Getting the song from the room…" : "No lyrics for this song", Theme.Font(22, FontStyle.Bold), Theme.Text, new RectangleF(lyricsArea.X, lyricsArea.Y + Theme.F(20), lyricsArea.Width, Theme.F(32)));
+                Theme.Write(g, waiting ? "It starts here as soon as it arrives, at the same place as everyone else." : "Neither the song nor " + (shell.Now.Room && !(shell as MainForm).Room.IsHost ? "the host's AURA" : "AURA") + " has lyrics for it.", Theme.Font(14.5f), Theme.Sub, new RectangleF(lyricsArea.X, lyricsArea.Y + Theme.F(60), Math.Min(lyricsArea.Width, Theme.F(520)), Theme.F(60)), Theme.Wrap);
+                return;
+            }
+            Theme.Write(g, l.Source + (l.ByWord ? "  ·  word by word" : l.Timed ? "  ·  timed" : "  ·  not timed"), Theme.Font(12.5f), Theme.Faint, new RectangleF(lyricsArea.X + Theme.F(80), lyricsArea.Y - Theme.F(40), lyricsArea.Width - Theme.F(80), Theme.F(22)));
+            if (HostLyrics(l, t)) return;
+            pane.Stage = false;
+            pane.Glow = Theme.Mix(Theme.AccentTarget, Color.White, 0.4f);
+            pane.Draw(g, lyricsArea, pos, this, sec => { });
         }
 
         public void SoundReady(long id) { if (id == shell.Player.Current?.Id) Invalidate(); }

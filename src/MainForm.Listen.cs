@@ -28,8 +28,8 @@ namespace Aura
             };
             Player.BpmOf = t => Sound.Quick(t).bpm;
             Player.SleepChanged += () => Bar.Invalidate();
-            Player.TrackChanged += () => discord?.Update(Player.Current, Player.IsPlaying, Player.Position);
-            Player.StateChanged += () => discord?.Update(Player.Current, Player.IsPlaying, Player.Position);
+            Player.TrackChanged += UpdateDiscord;
+            Player.StateChanged += UpdateDiscord;
             ApplyDiscord();
             // the lyrics index (for finding a song by a line of it) fills in slowly in the background
             Lib.StartLyricsIndex(t =>
@@ -43,7 +43,7 @@ namespace Aura
         {
             discord?.Dispose(); discord = null;
             Discord.UploadOwn = Prefs.DiscordOwnCovers; Discord.Db = Lib.Db; Discord.ClearCovers();
-            if (Prefs.Discord && Prefs.DiscordApp.Trim().Length > 0) { discord = new Discord(Prefs.DiscordApp.Trim()); discord.Update(Player.Current, Player.IsPlaying, Player.Position); }
+            if (Prefs.Discord && Prefs.DiscordApp.Trim().Length > 0) { discord = new Discord(Prefs.DiscordApp.Trim()); UpdateDiscord(); }
         }
 
         // ---------- keys (not while typing) ----------

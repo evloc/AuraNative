@@ -744,6 +744,12 @@ namespace Aura
             ApplyPerformance();
             StartMore();
             MaybeWhatsNew();
+            if (Prefs.TogetherLast.Length > 0)
+            {
+                var rejoin = new Timer { Interval = 3000 };
+                rejoin.Tick += (s, e) => { rejoin.Stop(); rejoin.Dispose(); try { MaybeRejoin(); } catch (Exception ex) { App.Log("rejoin: " + ex.Message); } };
+                rejoin.Start();
+            }
             if (CrashGuard.LastTime != null)
             {
                 var later = new Timer { Interval = 2500 };
