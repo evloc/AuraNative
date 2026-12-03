@@ -90,6 +90,7 @@ namespace Aura
             NavItem(g, ref y, "favorites", "heart", "Favorites", new Route("favorites"), On("favorites"));
             NavItem(g, ref y, "queue", "queue", "Up next", new Route("queue"), On("queue"));
             NavItem(g, ref y, "history", "clock", "History", new Route("history"), On("history"));
+            NavItem(g, ref y, "together", "together", "Listen together", new Route("together"), On("together"), (shell as MainForm)?.Room != null ? "LIVE" : null);
 
             y += Theme.F(10);
             using (var pen = new Pen(Theme.Hair)) g.DrawLine(pen, Theme.F(24), y, Width - Theme.F(24), y);

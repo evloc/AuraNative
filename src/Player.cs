@@ -23,6 +23,8 @@ namespace Aura
         public Track Current { get; private set; }
         public PlayState State { get; private set; } = PlayState.Stopped;
         public bool IsPlaying => State == PlayState.Playing;
+        // another engine of the same kind (Listen together plays the room with it)
+        public IAudio NewEngine() => AudioEngine.Twin(primary) ?? AudioEngine.Create(primary is TestAudio);
         public string EngineName => primary.Name + (primary is MfAudio || primary is WmpAudio ? " (with backups)" : "");
 
         public event Action TrackChanged, StateChanged, QueueChanged, Tick;

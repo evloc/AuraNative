@@ -49,6 +49,7 @@ namespace Aura
         [DataMember] public bool LookOnlineAfterTranscribe = true;
         [DataMember] public bool Lite;                  // performance mode: no effects, background work paused
         [DataMember] public string StageLook = "cover";   // full screen: "cover" (the cover's colors, calm) or "space"
+        [DataMember] public string TogetherName = "";   // your name in Listen together rooms
         [DataMember] public string SeenVersion = "";    // the last version whose "what's new" was shown
 
         // settings saved by an older AURA don't have the newer ones: start those at their defaults

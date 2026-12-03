@@ -8,6 +8,13 @@
 - **Made for you** — mixes AURA makes from how you listen: a Daily Mix (your
   favorites and songs like them, new every day), Never played, High energy,
   Laid back, Deep cuts and Forgotten favorites. One version of each song.
+- **Listen together** — start a room (sidebar → Listen together) and send
+  your friend its link, or join theirs. Everyone hears the same song at the
+  same second, from anywhere. Anyone can add songs: from the host's library
+  (Add songs) or their own (right-click → Send to the room); the host's PC
+  plays them and friends' AURA fetches each song as it comes up. Play, pause
+  and skip work for everyone. The link goes through Cloudflare's free quick
+  tunnels (AURA downloads their helper, about 60 MB, the first time).
 - **Song radio** — right-click a song → Start song radio (or press R): that
   song and 40 like it (same artist, album, era and tempo, and your favorites).
 - **Songs** — sortable by title, artist, album, date added, length or most

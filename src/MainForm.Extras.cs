@@ -35,6 +35,13 @@ namespace Aura
         // ---------- what's new ----------
         public static readonly (string version, string[] changes)[] Notes =
         {
+            ("0.5.6", new[]
+            {
+                "Listen together, in the sidebar: start a room and send your friend its link, or join theirs. You both hear the same song at the same second, wherever you are",
+                "Everyone in the room can add songs: from the host's library (Add songs), or one of your own (right-click a song → Send to the room)",
+                "In a room, the play button, Space and the media keys pause, play and skip for everyone",
+                "The room's link goes through Cloudflare's free quick tunnels: the first time you start a room, AURA downloads their small helper (about 60 MB)",
+            }),
             ("0.5.5", new[]
             {
                 "Lyrics saved by iTunes and some other apps showed piled on top of each other in Now Playing: each line is on its own line now",

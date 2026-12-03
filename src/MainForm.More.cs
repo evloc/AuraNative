@@ -77,6 +77,7 @@ namespace Aura
 
         void CloseMore()
         {
+            LeaveRoom(false);
             Sound?.Stop();
             try { smtc?.Dispose(); } catch { }
             taskbar?.Dispose();
@@ -116,8 +117,8 @@ namespace Aura
                 switch ((int)(m.WParam.ToInt64() & 0xFFFF))
                 {
                     case Taskbar.Prev: Player.Prev(); return true;
-                    case Taskbar.PlayPause: Player.Toggle(); return true;
-                    case Taskbar.Next: Player.Next(); return true;
+                    case Taskbar.PlayPause: PlayPause(); return true;
+                    case Taskbar.Next: NextSong(); return true;
                 }
             }
             return false;

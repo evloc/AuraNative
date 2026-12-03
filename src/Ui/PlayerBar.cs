@@ -29,12 +29,18 @@ namespace Aura
 
             var t = P.Current;
             float h = Height;
+            // in a Listen together room (and not playing your own music) the bar shows and plays the room
+            var room = (shell as MainForm)?.Room;
+            var rs = room != null && !P.IsPlaying ? room.State : null;
+            var rnow = rs?.Now;
+            if (rs != null) t = null;
             // ---- left: cover, title, artist, heart
             float art = Theme.F(58), x = Theme.F(16), ay = (h - art) / 2;
             var ar = new RectangleF(x, ay, art, art);
-            var img = Art.Get(t);
+            var img = rnow != null ? room.ArtFor(rnow) : Art.Get(t);
             if (img != null) Theme.Image(g, img, ar, Theme.F(8));
             else Theme.NoArt(g, ar, Theme.F(8), t?.Id ?? 3);
+            if (rs != null) AddHit("art", ar, () => shell.Go(new Route("together")), "Listen together");
             if (t != null) AddHit("art", ar, () => { if (shell.Current?.Kind == "now") shell.Back(); else shell.Go(new Route("now")); }, "Now playing and lyrics (Ctrl+L)");
             float leftW = Math.Min(Theme.F(330), Width * 0.3f);
             float tx = x + art + Theme.F(14), tw = leftW - (tx - x) - Theme.F(40);
@@ -48,6 +54,12 @@ namespace Aura
                 AddHit("artist", arr, () => shell.Go(new Route("artist", t.MainArtist.ToLowerInvariant())));
                 IconButton(g, "fav", new RectangleF(x + leftW - Theme.F(34), h / 2 - Theme.F(16), Theme.F(32), Theme.F(32)), "heart",
                     () => shell.Lib.SetFav(t, !t.Fav), t.Fav ? "Remove from Favorites" : "Add to Favorites", t.Fav, filled: t.Fav, dot: false);
+            }
+            else if (rs != null)
+            {
+                Theme.Write(g, rnow?.Name ?? "Nothing playing in the room", Theme.Font(14.5f, FontStyle.Regular, true), Theme.Text, new RectangleF(tx, h / 2 - Theme.F(22), tw + Theme.F(30), Theme.F(22)));
+                Theme.Write(g, "Listen together" + (rnow != null && rnow.Artist.Length > 0 ? " · " + rnow.Artist : ""), Theme.Font(12.5f), Theme.AccentText, new RectangleF(tx, h / 2 + Theme.F(1), tw + Theme.F(30), Theme.F(20)));
+                AddHit("roomtitle", new RectangleF(tx, h / 2 - Theme.F(22), tw, Theme.F(44)), () => shell.Go(new Route("together")));
             }
             else Theme.Write(g, shell.Lib.Tracks.Count == 0 ? "Add your music to start" : "Pick something to play", Theme.Font(13.5f), Theme.Sub, new RectangleF(tx, 0, tw + Theme.F(30), h));
 
@@ -74,6 +86,18 @@ namespace Aura
             midW = Math.Max(Theme.F(260), Math.Min(midW, (rx - Theme.F(250)) - (x + leftW) - Theme.F(24)));
             cx = Math.Max(cx, x + leftW + Theme.F(12) + midW / 2);
             float by = Theme.F(12), bs = Theme.F(34);
+            if (rs != null)
+            {
+                PlayButton(g, "play", new RectangleF(cx - Theme.F(20), by - Theme.F(2), Theme.F(40), Theme.F(40)), rs.Playing, room.Toggle, rs.Playing ? "Pause, for everyone in the room (Space)" : "Play, for everyone in the room (Space)");
+                IconButton(g, "next", new RectangleF(cx + Theme.F(20) + Theme.F(12), by + Theme.F(1), bs, bs), "next", room.Skip, "Skip, for everyone in the room");
+                double rd = Math.Max(1, rnow?.Dur ?? 1), rp = rs.PosNow;
+                float rtw = Theme.F(46);
+                var rsr = new RectangleF(cx - midW / 2 + rtw, Theme.F(58), midW - rtw * 2, Theme.F(16));
+                Theme.Write(g, rnow == null ? "" : Theme.Time(rp), Theme.Font(11.5f), Theme.Faint, new RectangleF(rsr.X - rtw, rsr.Y - Theme.F(2), rtw - Theme.F(8), rsr.Height + Theme.F(4)), Theme.Right);
+                Theme.Write(g, rnow == null ? "" : Theme.Time(rd), Theme.Font(11.5f), Theme.Faint, new RectangleF(rsr.Right + Theme.F(8), rsr.Y - Theme.F(2), rtw, rsr.Height + Theme.F(4)));
+                Slider(g, "seek", rsr, rnow == null ? 0 : (float)Math.Min(1, rp / rd), v => { }, null, true);
+                return;
+            }
             PlayButton(g, "play", new RectangleF(cx - Theme.F(20), by - Theme.F(2), Theme.F(40), Theme.F(40)), P.IsPlaying, P.Toggle, P.IsPlaying ? "Pause (Space)" : "Play (Space)");
             IconButton(g, "prev", new RectangleF(cx - Theme.F(20) - Theme.F(12) - bs, by + Theme.F(1), bs, bs), "prev", P.Prev, "Previous");
             IconButton(g, "next", new RectangleF(cx + Theme.F(20) + Theme.F(12), by + Theme.F(1), bs, bs), "next", P.Next, "Next");

@@ -141,8 +141,8 @@ namespace Aura
             {
                 switch (m.WParam.ToInt32())
                 {
-                    case 1: Player.Toggle(); break;
-                    case 2: Player.Next(); break;
+                    case 1: PlayPause(); break;
+                    case 2: NextSong(); break;
                     case 3: Player.Prev(); break;
                     case 4: if (Player.IsPlaying) Player.Toggle(); break;
                 }
@@ -154,10 +154,10 @@ namespace Aura
                 bool done = true;
                 switch (cmd)
                 {
-                    case 14: Player.Toggle(); break;          // play/pause
+                    case 14: PlayPause(); break;          // play/pause
                     case 46: if (!Player.IsPlaying) Player.Toggle(); break;
                     case 47: if (Player.IsPlaying) Player.Toggle(); break;
-                    case 11: Player.Next(); break;
+                    case 11: NextSong(); break;
                     case 12: Player.Prev(); break;
                     case 13: if (Player.IsPlaying) Player.Toggle(); break;
                     default: done = false; break;
@@ -197,7 +197,7 @@ namespace Aura
                 case Keys.Control | Keys.F: Head.Search.Focus(); Head.Search.SelectAll(); return true;
                 case Keys.Control | Keys.K: QuickFind(); return true;
                 case Keys.Control | Keys.P: TogglePerformance(); return true;
-                case Keys.Control | Keys.Right: Player.Next(); return true;
+                case Keys.Control | Keys.Right: NextSong(); return true;
                 case Keys.Control | Keys.Left: Player.Prev(); return true;
                 case Keys.Control | Keys.Up: Player.Volume += 5; Bar.Invalidate(); return true;
                 case Keys.Control | Keys.Down: Player.Volume -= 5; Bar.Invalidate(); return true;
@@ -206,9 +206,9 @@ namespace Aura
                 case Keys.Control | Keys.L: if (Current?.Kind == "now") Back(); else Go(new Route("now")); return true;
                 case Keys.Alt | Keys.Left: Back(); return true;
                 case Keys.Alt | Keys.Right: Forward(); return true;
-                case Keys.Space: if (!typing) { Player.Toggle(); return true; } break;
-                case Keys.MediaPlayPause: Player.Toggle(); return true;
-                case Keys.MediaNextTrack: Player.Next(); return true;
+                case Keys.Space: if (!typing) { PlayPause(); return true; } break;
+                case Keys.MediaPlayPause: PlayPause(); return true;
+                case Keys.MediaNextTrack: NextSong(); return true;
                 case Keys.MediaPreviousTrack: Player.Prev(); return true;
                 case Keys.Control | Keys.Z: if (!typing) { UndoLast(); return true; } break;
             }
@@ -264,6 +264,7 @@ namespace Aura
                 case "versions": page = new VersionsPage(this); break;
                 case "duplicates": page = new DuplicatesPage(this); break;
                 case "stats": page = new StatsPage(this); break;
+                case "together": page = new TogetherPage(this); break;
                 case "artists": case "albums": case "eras": page = new GridPage(this, r); break;
                 case "settings":
                     {
@@ -595,6 +596,7 @@ namespace Aura
             m.Items.Add(Menus.Item("Play" + what, () => Player.PlayList(ids)));
             m.Items.Add(Menus.Item("Play next", () => { Player.PlayNext(ids); Toast(one != null ? "Playing next: " + one.Name : "Playing " + tracks.Count + " songs next"); }));
             m.Items.Add(Menus.Item("Add to up next", () => { Player.AddToQueue(ids); Toast(one != null ? "Added to up next: " + one.Name : "Added " + tracks.Count + " songs to up next"); }));
+            if (Room != null) m.Items.Add(Menus.Item(Room.IsHost ? "Add to the room" : "Send to the room", () => AddToRoom(tracks)));
             m.Items.Add(Menus.Item(one != null ? "Start song radio" : "Start radio from these songs", () =>
             {
                 int n = Player.StartRadio(tracks);

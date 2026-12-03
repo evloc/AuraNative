@@ -575,6 +575,12 @@ namespace Aura
                             g.DrawPath(pen, path);
                         }
                         break;
+                    case "together":   // two people
+                        g.DrawEllipse(pen, 5, 5, 6.5f, 6.5f);
+                        g.DrawArc(pen, 1.5f, 13.5f, 13.5f, 11, 200, 140);
+                        g.DrawArc(pen, 13, 5, 6.5f, 6.5f, 300, 300);
+                        g.DrawArc(pen, 12.5f, 13.5f, 10.5f, 11, 250, 90);
+                        break;
                     case "radio":
                         g.DrawEllipse(pen, 10, 10, 4, 4);
                         g.DrawArc(pen, 6, 6, 12, 12, 200, 140); g.DrawArc(pen, 6, 6, 12, 12, 20, 140);

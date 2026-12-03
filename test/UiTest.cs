@@ -54,6 +54,7 @@ namespace Aura
             else if (script == "more") MoreScript();
             else if (script == "idle") IdleScript();
             else if (script == "tour") TourScript();
+            else if (script == "together") TogetherScript();
             int i = 0; DateTime started = DateTime.Now; bool begun = false;
             var t = new Timer { Interval = 150 };
             t.Tick += (s, e) =>
@@ -1097,6 +1098,222 @@ namespace Aura
                 return true;
             });
         }
+
+        // Listen together: a room on this PC, and a friend joining it over the room's web link
+        static void TogetherScript()
+        {
+            RoomGuest friend = null; RoomAudio friendAudio = null; RoomHost other = null;
+            Track a = null, b = null, c = null;
+            Step("scan", () => !L.Scan.Running && L.Tracks.Count > 0 && Pause(4));
+            Step("lobby", () => { F.Prefs.TogetherName = "Evan"; F.Go(new Route("together")); return true; });
+            Step("lobby wait", () => Pause(6));
+            Step("lobby shot", () => { Shot("together_lobby"); return true; });
+            Step("start", () =>
+            {
+                var top = L.Tracks.OrderByDescending(t => t.Plays).ToList();
+                a = top[0]; b = top[1]; c = top[2];
+                P.PlayList(new List<long> { a.Id }, 0);
+                return true;
+            });
+            Step("start wait", () => Pause(10));
+            Step("start room", () =>
+            {
+                Ok(P.IsPlaying, "a song is playing before the room starts");
+                F.StartRoom();
+                var r = F.Room as RoomHost;
+                Ok(r != null && r.IsHost, "a room started");
+                Ok(!P.IsPlaying, "AURA's own player paused (the room plays now)");
+                var st = r.State;
+                Ok(st.Now != null && st.Now.TrackId == a.Id && st.Playing && st.PosNow > 1, "the song that was playing carries on in the room (" + st.Now?.Name + " at " + st.PosNow.ToString("0.0") + ")");
+                Ok(r.Invite.StartsWith("http://127.0.0.1:") && r.Invite.Contains("/#"), "the room has a link: " + r.Invite);
+                return true;
+            });
+            Step("room wait", () => Pause(8));
+            Step("host adds", () =>
+            {
+                F.AddToRoom(new List<Track> { b });
+                var st = F.Room.State;
+                Ok(st.Queue.Count == 1 && st.Queue[0].TrackId == b.Id && st.Queue[0].By == "Evan", "the host's song is up next, added by Evan");
+                return true;
+            });
+            Step("friend joins", () =>
+            {
+                friend = new RoomGuest(F.Room.Invite, "Jake");
+                return true;
+            });
+            Step("friend sees the room", () =>
+            {
+                var st = friend.State;
+                if (st.Now == null) return false;
+                var hs = F.Room.State;
+                Ok(st.Host == "Evan" && st.Now.Qid == hs.Now.Qid && st.Queue.Count == 1, "the friend sees the same song and queue (" + st.Now.Name + ")");
+                Ok(Math.Abs(st.PosNow - hs.PosNow) < 0.5, "at the same moment (" + st.PosNow.ToString("0.00") + " / " + hs.PosNow.ToString("0.00") + ")");
+                Ok(hs.People.Contains("Jake"), "the host sees Jake in the room (" + string.Join(", ", hs.People) + ")");
+                return true;
+            });
+            Step("friend plays", () =>
+            {
+                friendAudio = new RoomAudio(friend, P);
+                return true;
+            });
+            Step("friend gets the song", () =>
+            {
+                friendAudio.Tick();
+                if (friendAudio.Waiting || friendAudio.Position <= 0) return false;
+                Ok(Math.Abs(friendAudio.Position - F.Room.State.PosNow) < 1.6, "the friend hears it at the same place (" + friendAudio.Position.ToString("0.0") + " / " + F.Room.State.PosNow.ToString("0.0") + ")");
+                return true;
+            });
+            Step("friend searches", () =>
+            {
+                var res = friend.Search(c.Name);
+                Ok(res != null && res.Any(x => x.Id == c.Id), "the friend can search the host's songs (" + (res?.Count ?? -1) + " found for " + c.Name + ")");
+                friend.Add(c.Id);
+                return true;
+            });
+            Step("friend's song arrives", () =>
+            {
+                var st = F.Room.State;
+                if (st.Queue.Count < 2) return false;
+                Ok(st.Queue[1].TrackId == c.Id && st.Queue[1].By == "Jake", "the host's song the friend picked is in the queue, added by Jake");
+                return true;
+            });
+            string sent = null; bool sentDone = false;
+            Step("friend sends own song", () =>
+            {
+                // a song from the friend's PC: any audio file will do here
+                var mine = L.Tracks.First(t => t.Id != a.Id && t.Id != b.Id && t.Id != c.Id && new FileInfo(t.Path).Length > 100000);
+                sent = mine.Name;
+                friend.Send(mine, err => { Ok(err == null, "the friend's own song was sent (" + (err ?? "ok") + ")"); sentDone = true; });
+                return true;
+            });
+            Step("own song arrives", () =>
+            {
+                if (!sentDone) return false;
+                var st = F.Room.State;
+                var s = st.Queue.LastOrDefault();
+                Ok(st.Queue.Count == 3 && s.By == "Jake" && s.TrackId == 0 && s.Name == sent && File.Exists(F.Room.FileFor(s)), "it's in the queue on the host's PC (" + s?.Name + ")");
+                return true;
+            });
+            Step("room shot", () => { F.Go(new Route("together")); return true; });
+            Step("room shot wait", () => Pause(8));
+            Step("room shot 2", () => { Shot("together_host"); return true; });
+            Step("friend skips", () =>
+            {
+                friend.Skip();
+                return true;
+            });
+            Step("skipped", () =>
+            {
+                var st = F.Room.State;
+                if (st.Now?.TrackId != b.Id) return false;
+                Ok(st.PosNow < 3 && st.Playing && st.Queue.Count == 2, "skip moves everyone to the next song");
+                return true;
+            });
+            Step("friend follows", () =>
+            {
+                friendAudio.Tick();
+                if (friendAudio.Loaded != F.Room.State.Now.Qid || friendAudio.Waiting || friendAudio.Position <= 0) return false;
+                Ok(Math.Abs(friendAudio.Position - F.Room.State.PosNow) < 1.6, "the friend's AURA moved to it too");
+                return true;
+            });
+            Step("pause for all", () => { friend.Toggle(); return true; });
+            double p1 = 0;
+            Step("paused", () =>
+            {
+                if (F.Room.State.Playing) return false;
+                p1 = F.Room.State.PosNow;
+                Ok(true, "the friend paused it for everyone");
+                return true;
+            });
+            Step("paused wait", () => Pause(8));
+            Step("still paused", () => { Ok(Math.Abs(F.Room.State.PosNow - p1) < 0.01 && !friend.State.Playing, "and it stays where it was, for the friend too"); return true; });
+            Step("play again", () => { F.Room.Toggle(); Ok(F.Room.State.Playing, "and the host played it again"); return true; });
+            Step("space", () =>
+            {
+                F.PlayPause(); bool paused = !F.Room.State.Playing;
+                F.PlayPause();
+                Ok(paused && F.Room.State.Playing && !P.IsPlaying, "Space (play/pause) pauses and plays the room, not AURA's own player");
+                return true;
+            });
+            Step("remove", () =>
+            {
+                var q = F.Room.State.Queue;
+                F.Room.Remove(q[0].Qid);
+                Ok(F.Room.State.Queue.Count == 1 && F.Room.State.Queue[0].Name == sent, "a song can be taken out of the queue");
+                return true;
+            });
+            Step("end of queue", () =>
+            {
+                F.Room.Skip(); F.Room.Skip();
+                Ok(F.Room.State.Now == null && !F.Room.State.Playing, "after the last song the room is quiet");
+                F.AddToRoom(new List<Track> { a });
+                Ok(F.Room.State.Now?.TrackId == a.Id && F.Room.State.Playing, "and a new song starts right away");
+                return true;
+            });
+            Step("wrong key", () =>
+            {
+                var bad = new RoomGuest(F.Room.Invite.Substring(0, F.Room.Invite.IndexOf('#') + 1) + "wrongkey1", "Stranger");
+                System.Threading.Thread.Sleep(2500);
+                Ok(bad.State.Now == null && bad.Status.Contains("isn't right"), "a wrong link can't get in (" + bad.Status + ")");
+                bad.Dispose();
+                Ok(Together.ParseInvite("https://cool-words-here.trycloudflare.com/#abcd2345") is var p && p?.url == "https://cool-words-here.trycloudflare.com" && p?.key == "abcd2345", "room links are read");
+                Ok(Together.ParseInvite("hello") == null, "and other text isn't a room link");
+                return true;
+            });
+            Step("leave", () =>
+            {
+                friendAudio.Dispose(); friend.Dispose();
+                F.LeaveRoom();
+                Ok(F.Room == null, "the room ended");
+                return true;
+            });
+            // now this AURA is the friend, in someone else's room
+            Step("join other", () =>
+            {
+                other = new RoomHost(L, "Jake", false);
+                other.Add(c.Id); other.Add(a.Id); other.Add(b.Id);
+                F.JoinRoom(other.Invite);
+                Ok(F.Room is RoomGuest, "joined a friend's room");
+                return true;
+            });
+            Step("guest view", () =>
+            {
+                return F.Room.State.Now != null && !F.RoomAudio.Waiting && F.RoomAudio.Position > 0;
+            });
+            Step("guest wait", () => Pause(10));
+            Step("guest shot", () => { Shot("together_guest"); return true; });
+            Step("guest checks", () =>
+            {
+                Ok(F.Page is TogetherPage, "on the room's page");
+                Ok(Math.Abs(F.RoomAudio.Position - other.State.PosNow) < 1.6, "the guest hears the host's song at the host's place (" + F.RoomAudio.Position.ToString("0.0") + " / " + other.State.PosNow.ToString("0.0") + ")");
+                return true;
+            });
+            Step("own music holds the room", () => { P.PlayList(new List<long> { b.Id }, 0); return true; });
+            Step("own music wait", () => Pause(4));
+            Step("held", () =>
+            {
+                Ok(F.RoomAudio.Held, "playing your own music makes the room quiet here");
+                if (P.IsPlaying) P.Toggle();
+                return true;
+            });
+            Step("held wait", () => Pause(4));
+            Step("back", () => { Ok(!F.RoomAudio.Held, "and pausing it brings the room back"); return true; });
+            RoomSearchForm sf = null;
+            Step("search form", () => { sf = new RoomSearchForm(F) { StartPosition = FormStartPosition.Manual, Location = new Point(F.Left + 400, F.Top + 120) }; sf.Show(F); return true; });
+            Step("search form wait", () => Pause(3));
+            Step("search type", () => { sf.Controls.OfType<TextBox>().First().Text = "lucid"; return true; });
+            Step("search wait", () => Pause(12));
+            Step("search shot", () =>
+            {
+                var lb = sf.Controls.OfType<ListBox>().First();
+                Ok(lb.Items.Count > 0, "searching the host's songs from the Add songs window (" + lb.Items.Count + ")");
+                try { using (var bm = new Bitmap(sf.Width, sf.Height)) { using (var g = Graphics.FromImage(bm)) g.CopyFromScreen(sf.Location, Point.Empty, bm.Size); bm.Save(Path.Combine(outDir, "together_search.png")); } } catch { }
+                sf.Close();
+                return true;
+            });
+            Step("done", () => { F.LeaveRoom(); other.Dispose(); return true; });
+        }
+
 
         static void IdleScript()
         {
