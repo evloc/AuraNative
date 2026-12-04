@@ -1,0 +1,193 @@
+// AURA's library on the phone: songs, playlists, what you played and your settings.
+// Saved on the phone and read back when AURA opens. Screens follow it with the use… hooks.
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useSyncExternalStore } from "react";
+
+import { deleteFile, rebase } from "./files";
+import { DefaultSettings, HistoryEntry, Playlist, Settings, Song } from "./types";
+
+const KEYS = {
+  songs: "AURA2_SONGS",
+  playlists: "AURA2_PLAYLISTS",
+  history: "AURA2_HISTORY",
+  settings: "AURA2_SETTINGS",
+};
+// the first iPhone AURA's saved library, brought over once
+const OLD = { songs: "AURA_MUSIC_LIBRARY", playlists: "AURA_PLAYLISTS", history: "AURA_LISTENING_HISTORY" };
+
+type State = {
+  ready: boolean;
+  songs: Song[];
+  byId: Map<string, Song>;
+  playlists: Playlist[];
+  history: HistoryEntry[];
+  settings: Settings;
+};
+
+let state: State = { ready: false, songs: [], byId: new Map(), playlists: [], history: [], settings: { ...DefaultSettings } };
+const listeners = new Set<() => void>();
+
+function set(next: Partial<State>, save: (keyof typeof KEYS)[] = []) {
+  if (next.songs) next.byId = new Map(next.songs.map((s) => [s.id, s]));
+  state = { ...state, ...next };
+  listeners.forEach((l) => l());
+  for (const k of save) schedule(k);
+}
+
+export function getState() { return state; }
+export function subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; }
+
+export function useStore<T>(pick: (s: State) => T): T {
+  return useSyncExternalStore(subscribe, () => pick(state), () => pick(state));
+}
+export const useSongs = () => useStore((s) => s.songs);
+export const useSong = (id: string | undefined) => useStore((s) => (id ? s.byId.get(id) : undefined));
+export const usePlaylists = () => useStore((s) => s.playlists);
+export const useSettings = () => useStore((s) => s.settings);
+export const useHistory = () => useStore((s) => s.history);
+export const useReady = () => useStore((s) => s.ready);
+export const getSong = (id: string | undefined) => (id ? state.byId.get(id) : undefined);
+
+// ---- saving: a moment after the last change, so a burst of changes is one write
+const timers: Partial<Record<keyof typeof KEYS, ReturnType<typeof setTimeout>>> = {};
+function schedule(k: keyof typeof KEYS) {
+  if (timers[k]) clearTimeout(timers[k]);
+  timers[k] = setTimeout(() => {
+    timers[k] = undefined;
+    const v = k === "songs" ? state.songs : k === "playlists" ? state.playlists : k === "history" ? state.history : state.settings;
+    AsyncStorage.setItem(KEYS[k], JSON.stringify(v)).catch((e) => console.warn("AURA couldn't save", k, e));
+  }, 700);
+}
+
+export async function flushSaves() {
+  for (const k of Object.keys(timers) as (keyof typeof KEYS)[]) {
+    if (!timers[k]) continue;
+    clearTimeout(timers[k]); timers[k] = undefined;
+    const v = k === "songs" ? state.songs : k === "playlists" ? state.playlists : k === "history" ? state.history : state.settings;
+    await AsyncStorage.setItem(KEYS[k], JSON.stringify(v)).catch(() => {});
+  }
+}
+
+async function read<T>(key: string): Promise<T | null> {
+  try { const v = await AsyncStorage.getItem(key); return v ? (JSON.parse(v) as T) : null; } catch { return null; }
+}
+
+// "3:21" → 201
+function parseDuration(d: unknown): number | undefined {
+  if (typeof d === "number") return d > 0 ? d : undefined;
+  if (typeof d !== "string") return undefined;
+  const m = /^(\d+):(\d{2})$/.exec(d.trim());
+  return m ? +m[1] * 60 + +m[2] : undefined;
+}
+
+export async function load() {
+  let songs = await read<Song[]>(KEYS.songs);
+  let playlists = await read<Playlist[]>(KEYS.playlists);
+  let history = await read<HistoryEntry[]>(KEYS.history);
+  const settings = { ...DefaultSettings, ...((await read<Settings>(KEYS.settings)) ?? {}) };
+  const migrate: (keyof typeof KEYS)[] = [];
+  if (!songs) {
+    // the first iPhone AURA's library
+    const old = await read<any[]>(OLD.songs);
+    if (old?.length) {
+      songs = old.filter((o) => o && o.id && o.uri).map((o) => ({
+        id: String(o.id),
+        title: String(o.title ?? "Unknown song"),
+        artist: String(o.artist ?? "Unknown Artist"),
+        uri: o.uri,
+        coverUri: o.coverUri,
+        favorite: !!o.favorite,
+        lyrics: o.lyrics || undefined,
+        plays: Number(o.playCount) || 0,
+        duration: parseDuration(o.duration),
+        addedAt: Number(String(o.id).split("-")[0]) || Date.now(),
+      }));
+      migrate.push("songs");
+      const op = await read<any[]>(OLD.playlists);
+      if (op?.length) {
+        playlists = op.map((p) => ({ id: String(p.id), name: String(p.name ?? "Playlist"), songIds: Array.isArray(p.songIds) ? p.songIds.map(String) : [], createdAt: Date.now() }));
+        migrate.push("playlists");
+      }
+      const oh = await read<string[]>(OLD.history);
+      if (oh?.length) {
+        const now = Date.now();
+        history = oh.slice(0, 300).map((id, i) => ({ id: String(id), at: now - i * 60000 }));
+        migrate.push("history");
+      }
+    }
+  }
+  songs = (songs ?? []).map((s) => {
+    const uri = rebase(s.uri), coverUri = rebase(s.coverUri);
+    return uri === s.uri && coverUri === s.coverUri ? s : { ...s, uri, coverUri };
+  });
+  set({ ready: true, songs, playlists: playlists ?? [], history: history ?? [], settings }, migrate);
+}
+
+// ---- songs
+export function addSongs(add: Song[]) {
+  if (add.length) set({ songs: [...state.songs, ...add] }, ["songs"]);
+}
+
+export function updateSong(id: string, fields: Partial<Song>) {
+  if (!state.byId.has(id)) return;
+  set({ songs: state.songs.map((s) => (s.id === id ? { ...s, ...fields } : s)) }, ["songs"]);
+}
+
+export function updateSongs(changes: Map<string, Partial<Song>>) {
+  if (!changes.size) return;
+  set({ songs: state.songs.map((s) => (changes.has(s.id) ? { ...s, ...changes.get(s.id) } : s)) }, ["songs"]);
+}
+
+export function removeSongs(ids: string[]) {
+  const gone = new Set(ids);
+  for (const s of state.songs) if (gone.has(s.id)) { deleteFile(s.uri); if (s.coverUri && !state.songs.some((o) => !gone.has(o.id) && o.coverUri === s.coverUri)) deleteFile(s.coverUri); }
+  set({
+    songs: state.songs.filter((s) => !gone.has(s.id)),
+    playlists: state.playlists.map((p) => ({ ...p, songIds: p.songIds.filter((id) => !gone.has(id)) })),
+    history: state.history.filter((h) => !gone.has(h.id)),
+  }, ["songs", "playlists", "history"]);
+}
+
+export function toggleFavorite(id: string) {
+  const s = state.byId.get(id);
+  if (s) updateSong(id, { favorite: !s.favorite });
+}
+
+export function notePlayed(id: string) {
+  const s = state.byId.get(id);
+  if (!s) return;
+  const at = Date.now();
+  set({
+    songs: state.songs.map((x) => (x.id === id ? { ...x, plays: (x.plays || 0) + 1, lastPlayed: at } : x)),
+    history: [{ id, at }, ...state.history].slice(0, 1000),
+  }, ["songs", "history"]);
+}
+
+// ---- playlists
+export function newPlaylist(name: string, songIds: string[] = []): string {
+  const id = "pl-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  set({ playlists: [...state.playlists, { id, name: name.trim() || "New playlist", songIds, createdAt: Date.now() }] }, ["playlists"]);
+  return id;
+}
+export function renamePlaylist(id: string, name: string) {
+  set({ playlists: state.playlists.map((p) => (p.id === id ? { ...p, name: name.trim() || p.name } : p)) }, ["playlists"]);
+}
+export function deletePlaylist(id: string) {
+  set({ playlists: state.playlists.filter((p) => p.id !== id) }, ["playlists"]);
+}
+export function addToPlaylist(id: string, songIds: string[]) {
+  set({ playlists: state.playlists.map((p) => (p.id === id ? { ...p, songIds: [...p.songIds, ...songIds.filter((s) => !p.songIds.includes(s))] } : p)) }, ["playlists"]);
+}
+export function setPlaylistSongs(id: string, songIds: string[]) {
+  set({ playlists: state.playlists.map((p) => (p.id === id ? { ...p, songIds } : p)) }, ["playlists"]);
+}
+
+// ---- settings
+export function setSettings(fields: Partial<Settings>) {
+  set({ settings: { ...state.settings, ...fields } }, ["settings"]);
+}
+
+// for the screenshots of the look on a computer (never used on the phone)
+export function seed(songs: Song[], playlists: Playlist[], history: HistoryEntry[], settings: Partial<Settings>) {
+  set({ ready: true, songs, playlists, history, settings: { ...DefaultSettings, ...settings } });
+}

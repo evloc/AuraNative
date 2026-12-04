@@ -1,0 +1,61 @@
+import { DarkTheme, Stack, ThemeProvider } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
+import { StatusBar } from "expo-status-bar";
+import { useEffect } from "react";
+import { AppState, Platform } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+
+import { fillAccents } from "@/lib/importer";
+import { autoFind } from "@/lib/lyrics";
+import { getPlayer, restore, songsChanged } from "@/lib/player";
+import { flushSaves, getState, load, subscribe, useReady } from "@/lib/store";
+import { SheetHost } from "@/ui/sheet";
+import { C } from "@/ui/theme";
+
+SplashScreen.preventAutoHideAsync().catch(() => {});
+
+const theme = { ...DarkTheme, colors: { ...DarkTheme.colors, background: C.bg, card: C.bg, primary: C.accent, text: C.text, border: C.hair } };
+
+let started = false;
+async function start() {
+  if (started) return;
+  started = true;
+  if (Platform.OS === "web" && typeof location !== "undefined" && location.search.includes("demo")) {
+    const { seedDemo } = await import("@/lib/demo");
+    await seedDemo();
+  } else {
+    await load();
+    await restore();
+  }
+  subscribe(songsChanged);
+  // lyrics for each song as it plays (when that's turned on)
+  let last = "";
+  setInterval(() => {
+    const id = getPlayer().now?.song?.id;
+    if (id && id !== last) { last = id; if (getState().settings.autoLyrics) void autoFind(id); }
+  }, 1500);
+  setTimeout(() => void fillAccents(), 3000);
+  AppState.addEventListener("change", (s) => { if (s !== "active") void flushSaves(); });
+}
+
+export default function Root() {
+  const ready = useReady();
+  useEffect(() => { void start(); }, []);
+  useEffect(() => { if (ready) SplashScreen.hideAsync().catch(() => {}); }, [ready]);
+  return (
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: C.bg }}>
+      <ThemeProvider value={theme}>
+        <StatusBar style="light" />
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: "default" }}>
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="now-playing" options={{ presentation: "fullScreenModal", animation: "slide_from_bottom", gestureEnabled: true }} />
+          <Stack.Screen name="queue" options={{ presentation: "formSheet", sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, contentStyle: { backgroundColor: C.surface } }} />
+          <Stack.Screen name="covers" options={{ presentation: "modal" }} />
+          <Stack.Screen name="lyrics/[id]" options={{ presentation: "modal" }} />
+          <Stack.Screen name="room-add" options={{ presentation: "modal" }} />
+        </Stack>
+        <SheetHost />
+      </ThemeProvider>
+    </GestureHandlerRootView>
+  );
+}

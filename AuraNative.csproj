@@ -20,6 +20,8 @@
     <NoWarn>CS0649</NoWarn>
     <DebugType>none</DebugType>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!-- the iPhone app has its own folder; the Windows build leaves it alone -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);iphone/**</DefaultItemExcludes>
   </PropertyGroup>
   <!-- Building on Linux/macOS (for testing): use Mono's copies of the Windows reference files -->
   <PropertyGroup Condition="'$(OS)' != 'Windows_NT'">

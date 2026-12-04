@@ -1,0 +1,96 @@
+# Builds AURA for iPhone (the app in the iphone folder) on a free GitHub Mac, as an .ipa file
+# to install with Sideloadly. The Windows app isn't touched by this (and its release isn't either).
+#
+# To build:  git tag iphone-v1.0.0   then   git push origin iphone-v1.0.0
+#   → a release called "AURA for iPhone 1.0.0" with AURA.ipa in it (marked pre-release, so the
+#     Windows app's update check never mistakes it for a Windows update).
+# Or: GitHub → Actions → "Build AURA for iPhone" → Run workflow (the .ipa is in the run's Artifacts).
+
+name: Build AURA for iPhone
+
+on:
+  push:
+    tags: ["iphone-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: iphone
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Use the newest Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Work out the version
+        run: |
+          v="1.0.0"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then v="${GITHUB_REF_NAME#iphone-v}"; fi
+          echo "AURA_VERSION=$v" >> "$GITHUB_ENV"
+          # the app shows this version (in More)
+          node -e "const f='app.json',j=require('./'+f);j.expo.version=process.argv[1];require('fs').writeFileSync(f,JSON.stringify(j,null,2))" "$v"
+          echo "Building AURA for iPhone $v"
+
+      - name: Install packages
+        run: npm ci
+
+      - name: Check the code
+        run: |
+          npx tsc --noEmit
+          npx eslint src
+
+      - name: Make the iOS project from app.json
+        run: npx expo prebuild --platform ios --clean --no-install
+
+      - name: Install iOS libraries
+        run: cd ios && pod install
+
+      # Release build: everything is inside the app, so it runs on its own (no computer needed).
+      # Signing is off here; Sideloadly signs it with your Apple ID when it installs.
+      - name: Build the app (unsigned)
+        run: |
+          WORKSPACE=$(ls -d ios/*.xcworkspace | head -n 1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+
+      - name: Package as .ipa
+        run: |
+          APP=$(ls -d build/Build/Products/Release-iphoneos/*.app | head -n 1)
+          mkdir -p Payload && cp -R "$APP" Payload/
+          zip -qry AURA.ipa Payload
+          ls -lh AURA.ipa
+
+      - name: Keep the .ipa with this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: AURA-iphone-${{ env.AURA_VERSION }}
+          path: iphone/AURA.ipa
+          retention-days: 30
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: AURA for iPhone ${{ env.AURA_VERSION }}
+          prerelease: true
+          make_latest: false
+          files: iphone/AURA.ipa
+          body: |
+            AURA for iPhone ${{ env.AURA_VERSION }}.
+            Download **AURA.ipa** and install it with Sideloadly (plug in your iPhone, drag the file in, sign in with your Apple ID, Start).
+            With a free Apple ID it works for 7 days; install it again the same way to keep going. Your songs stay.

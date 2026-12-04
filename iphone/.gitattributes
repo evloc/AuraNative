@@ -1,0 +1,2 @@
+# Keep patch files with Unix line endings so patch-package applies them on Windows too
+*.patch text eol=lf

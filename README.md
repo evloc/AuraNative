@@ -1,3 +1,6 @@
+> **AURA for iPhone** is in the [`iphone`](iphone/) folder — its own app, built separately
+> (tags `iphone-v…`), so it never touches the Windows app. See [iphone/README.md](iphone/README.md).
+
 ## What it does so far
 
 - **Your music, where it is.** Reads MP3, M4A/AAC, FLAC, Ogg, Opus, WAV and
