@@ -35,6 +35,12 @@ namespace Aura
         // ---------- what's new ----------
         public static readonly (string version, string[] changes)[] Notes =
         {
+            ("0.5.9", new[]
+            {
+                "Favorite the song playing in a room: the heart (in the player bar, Now Playing, full screen, the room page, or press F) puts your own copy in Favorites",
+                "If you don't have that song, the heart saves it into your library first (in your music folder, under From Listen together), then favorites it. Save to my library keeps it without the heart",
+                "Works for the host and for friends, and for songs a friend sent from their own library",
+            }),
             ("0.5.8", new[]
             {
                 "Room codes: a room gets a short code like K7Q M2X. Your friend clicks Join a room and types it, no long link needed (Copy link still works too)",

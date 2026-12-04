@@ -56,6 +56,7 @@ namespace Aura
             else if (script == "tour") TourScript();
             else if (script == "together") TogetherScript();
             else if (script == "windows") WindowsScript();
+            else if (script == "host") HostScript();
             int i = 0; DateTime started = DateTime.Now; bool begun = false;
             var t = new Timer { Interval = 150 };
             t.Tick += (s, e) =>
@@ -1229,6 +1230,39 @@ namespace Aura
         }
 
         // Listen together: a room on this PC, and a friend joining it over the room's web link
+        // a room that stays open for a while, for testing the iPhone app against (not part of the normal tests)
+        static void HostScript()
+        {
+            Track a = null;
+            Step("scan", () => !L.Scan.Running && L.Tracks.Count > 0 && Pause(4));
+            Step("start", () =>
+            {
+                F.Prefs.TogetherName = "Evan";
+                a = L.Tracks.Where(t => t.Duration >= 60).OrderByDescending(t => t.Plays).First();
+                F.Lyrics.Save(a, "[00:00.50]First line of the song\n[00:04.00]Second line right here\n[00:08.00]Third line comes after\n[00:12.00]And the fourth line", "test", true);
+                P.PlayList(new List<long> { a.Id }, 0);
+                return true;
+            });
+            Step("start wait", () => Pause(6));
+            Step("room", () => { F.StartRoom(); return true; });
+            Step("code", () =>
+            {
+                var r = F.Room as RoomHost;
+                if (r == null || !r.CodeReady) return false;
+                File.WriteAllText("/tmp/ev/room.txt", r.Code + "\n" + r.Invite + "\n" + a.Name + "\n");
+                Console.WriteLine("  room " + r.Code + " " + r.Invite);
+                return true;
+            });
+            Step("open", () => Pause(1500));
+            Step("end", () =>
+            {
+                var st = F.Room.State;
+                Console.WriteLine("  people: " + string.Join(", ", st.People) + " | now: " + st.Now?.Name + " | queue: " + string.Join(", ", st.Queue.Select(q => q.Name + " by " + q.By)) + " | played: " + string.Join(", ", st.Played.Select(q => q.Name + " by " + q.By)));
+                File.WriteAllText("/tmp/ev/room-end.txt", string.Join("\n", st.People) + "\n--\n" + string.Join("\n", st.Queue.Concat(st.Played).Select(q => q.Name + "|" + q.By)));
+                return true;
+            });
+        }
+
         static void TogetherScript()
         {
             RoomGuest friend = null; RoomAudio friendAudio = null; RoomHost other = null;
@@ -1352,6 +1386,52 @@ namespace Aura
                 var st = F.Room.State;
                 var s = st.Queue.LastOrDefault(x => !x.Radio);
                 Ok(s != null && s.By == "Jake" && s.TrackId == 0 && s.Name == sent && File.Exists(F.Room.FileFor(s)), "it's in the queue on the host's PC (" + s?.Name + ")");
+                return true;
+            });
+            // hearts in a room: the host's own song goes in Favorites; a song you don't have is saved first
+            Step("heart own", () =>
+            {
+                var now = F.Room.State.Now;
+                Ok(F.RoomMine(now) == a, "the room's song is found in your library (" + F.RoomMine(now)?.Name + ")");
+                bool was = a.Fav;
+                F.Now.ToggleFav();
+                Ok(a.Fav != was, "the heart puts your copy in Favorites");
+                F.Now.ToggleFav();
+                Ok(a.Fav == was, "and takes it out again");
+                return true;
+            });
+            bool otherSent = false; string savedTo = null;
+            Step("friend sends a song you don't have", () =>
+            {
+                var src = L.Tracks.First(t => t.Id != a.Id && t.Id != b.Id && t.Id != c.Id && new FileInfo(t.Path).Length > 100000);
+                var stranger = new Track { Id = -5, Path = src.Path, Title = "Room Only Song", Artist = "Nobody Here", Duration = src.Duration };
+                friend.Send(stranger, err => { Ok(err == null, "a song nobody here has was sent"); otherSent = true; });
+                return true;
+            });
+            Step("save it", () =>
+            {
+                if (!otherSent) return false;
+                var s = F.Room.State.Queue.LastOrDefault(x => x.Title == "Room Only Song");
+                if (s == null) return false;
+                Ok(F.RoomMine(s) == null && F.RoomFavTip(s).StartsWith("Save it"), "a song you don't have offers to save it");
+                F.RoomFavorite(s);
+                savedTo = Path.Combine(F.Prefs.Folders[0], "From Listen together", "Nobody Here - Room Only Song" + Path.GetExtension(F.Room.FileFor(s)));
+                Ok(File.Exists(savedTo), "the heart copies it into your music folder (" + savedTo + ")");
+                Ok(F.RoomSaving(s), "and shows it's saving");
+                return true;
+            });
+            Step("saved", () =>
+            {
+                var t = L.Tracks.FirstOrDefault(x => string.Equals(x.Path, savedTo, StringComparison.OrdinalIgnoreCase));
+                if (t == null || L.Scan.Running || !t.Fav) return false;
+                var s = F.Room.State.Queue.Last(x => x.Title == "Room Only Song");
+                Ok(t.Fav, "it's in your library and in Favorites (" + t.Name + ")");
+                Ok(F.RoomMine(s) == t && !F.RoomSaving(s), "and the room's song is now yours, heart filled");
+                F.RoomFavorite(s);
+                Ok(!t.Fav, "the heart takes it out of Favorites (it stays in your library)");
+                F.SaveRoomSong(s, false);
+                Ok(L.Tracks.Count(x => x.Path.StartsWith(Path.GetDirectoryName(savedTo))) == 1, "saving again doesn't make a second copy");
+                F.Room.Remove(s.Qid);
                 return true;
             });
             Step("room shot", () => { F.Go(new Route("together")); return true; });
@@ -1499,7 +1579,7 @@ namespace Aura
             Step("own music wait", () => Pause(4));
             Step("held", () =>
             {
-                Ok(F.RoomAudio.Held && !F.Now.Room && F.Now.Track == b, "playing your own music makes the room quiet here (and Now Playing shows yours)");
+                Ok(F.RoomAudio.Held && !F.Now.Room && F.Now.Track?.Id == b.Id, "playing your own music makes the room quiet here (and Now Playing shows yours)");
                 if (P.IsPlaying) P.Toggle();
                 return true;
             });

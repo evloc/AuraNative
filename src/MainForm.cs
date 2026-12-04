@@ -698,7 +698,9 @@ namespace Aura
             Lib.ScanAsync(Prefs.Folders, () =>
             {
                 var s = Lib.Scan;
-                if (s.Added > 0 && !firstScan) Toast(s.Added == 1 ? "Found 1 new song" : "Found " + s.Added.ToString("N0") + " new songs");
+                bool saved; lock (afterScan) saved = afterScan.Count > 0;
+                if (s.Added > 0 && !firstScan && !saved) Toast(s.Added == 1 ? "Found 1 new song" : "Found " + s.Added.ToString("N0") + " new songs");
+                if (saved) AfterScanSaved();
                 if (firstScan) { firstScan = false; AfterFirstScan(); }
                 if (rescanAfter) { rescanAfter = false; rescanTimer.Start(); }
                 Lyrics.Nudge();

@@ -3,11 +3,12 @@ import { File, UploadType } from "expo-file-system";
 import { useSyncExternalStore } from "react";
 
 import { accentOf } from "./colors";
-import { ensure, extOf, roomFolder, web } from "./files";
+import { coversFolder, ensure, extOf, musicFolder, roomFolder, web } from "./files";
 import { say } from "./jobs";
 import { NowItem, enterRoom, getPlayer, leaveRoom, roomHooks, roomPlay, roomStop } from "./player";
 import { RoomClient, RoomSong, findCode, normalizeCode, parseInvite, roomLyricsToLrc } from "./roomCore";
-import { getState, setSettings } from "./store";
+import { norm, mainArtist } from "./groups";
+import { addSongs, getState, setSettings, updateSong } from "./store";
 import { Song } from "./types";
 
 type View = {
@@ -174,3 +175,42 @@ export async function send(song: Song) {
 
 export const inRoom = () => !!v.client;
 export const roomPlaying = () => getPlayer().room;
+
+// ---- the heart on a room's song: your own copy (same title and artist) goes in Favorites;
+// if you don't have it, the song is saved onto your phone first
+const savedFromRoom = new Map<string, string>();      // room song → your song
+
+export function roomMine(qid: string): Song | undefined {
+  const c = v.client;
+  const s = c?.state?.Now?.Qid === qid ? c.state.Now : c?.state?.Queue.find((x) => x.Qid === qid) ?? c?.state?.Played.find((x) => x.Qid === qid);
+  const kept = savedFromRoom.get(qid);
+  if (kept) { const k = getState().byId.get(kept); if (k) return k; }
+  if (!s) return undefined;
+  const t = norm(s.Title), a = norm(mainArtist(s.Artist || "Unknown Artist"));
+  return getState().songs.filter((x) => norm(x.title) === t && norm(mainArtist(x.artist)) === a).sort((x, y) => (y.plays || 0) - (x.plays || 0))[0];
+}
+
+export function roomFavorite(qid: string) {
+  const mine = roomMine(qid);
+  if (mine) { updateSong(mine.id, { favorite: !mine.favorite }); say(mine.favorite ? "Removed from Favorites" : "Added to Favorites"); set({}); return; }
+  const c = v.client;
+  const s = c?.state?.Now?.Qid === qid ? c.state.Now : c?.state?.Queue.find((x) => x.Qid === qid);
+  const file = files.get(qid);
+  if (!s || !file || web) { say("The song is still on its way. Try again in a moment."); return; }
+  try {
+    ensure(musicFolder);
+    const id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+    const safe = `${s.Artist ? s.Artist + " - " : ""}${s.Title}`.replace(/[^a-zA-Z0-9._ -]/g, "_").replace(/\s+/g, "_").slice(0, 100);
+    const dest = new File(musicFolder, `${id}-${safe}${"." + (extOf(file) || "mp3")}`);
+    new File(file).copy(dest);
+    let coverUri: string | undefined;
+    const art = arts.get(qid);
+    if (art?.startsWith("file:")) { try { ensure(coversFolder); const c2 = new File(coversFolder, `room-${id}.jpg`); new File(art).copy(c2); coverUri = c2.uri; } catch {} }
+    addSongs([{ id, title: s.Title || "Unknown song", artist: s.Artist || "Unknown Artist", uri: dest.uri, coverUri, accent: accents.get(qid), duration: s.Dur || undefined, addedAt: Date.now(), plays: 0, favorite: true, tagsRead: false }]);
+    savedFromRoom.set(qid, id);
+    say(`Saved "${s.Title}" to your phone and Favorites`);
+    set({});
+  } catch (e: any) {
+    say("Couldn't save the song: " + (e?.message ?? e));
+  }
+}

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -188,6 +189,104 @@ namespace Aura
         bool RoomControls => Room != null && !Player.IsPlaying && Room.State.Now != null;
         public void PlayPause() { if (RoomControls) Room.Toggle(); else Player.Toggle(); }
         public void NextSong() { if (RoomControls) Room.Skip(); else Player.Next(); }
+
+        // ---------- favorites in a room ----------
+        // your own copy of a room's song: the host's library song, or the same song (title and artist)
+        // in your library. Remembered per song until your library changes.
+        readonly Dictionary<string, long> roomMine = new Dictionary<string, long>();
+        int roomMineCount = -1;
+        readonly HashSet<string> savingRoom = new HashSet<string>();
+        readonly Dictionary<string, long> savedRoom = new Dictionary<string, long>();    // room songs you saved → your copy
+        readonly List<(string path, bool fav, string qid)> afterScan = new List<(string, bool, string)>();
+
+        public Track RoomMine(RoomSong s)
+        {
+            if (s == null || Room == null) return null;
+            if (Room.IsHost && Room.TrackFor(s) is Track own && own.Id > 0) return own;
+            if (savedRoom.TryGetValue(s.Qid, out var saved) && Lib.Get(saved) is Track kept) return kept;
+            if (roomMineCount != Lib.Tracks.Count) { roomMine.Clear(); roomMineCount = Lib.Tracks.Count; }
+            if (!roomMine.TryGetValue(s.Qid, out var id)) roomMine[s.Qid] = id = RoomLog.Match(Lib, s.Title, s.Artist);
+            return id > 0 ? Lib.Get(id) : null;
+        }
+
+        public bool RoomSaving(RoomSong s) => s != null && savingRoom.Contains(s.Qid);
+
+        public string RoomFavTip(RoomSong s)
+        {
+            var mine = RoomMine(s);
+            if (RoomSaving(s)) return "Saving it to your library…";
+            if (mine == null) return "Save it to your library and Favorites (you don't have this song)";
+            return mine.Fav ? "Remove from Favorites" : "Add to Favorites (it's in your library)";
+        }
+
+        // the heart on a room's song: your copy goes in (or out of) Favorites; if you don't have the
+        // song, it's saved into your library first
+        public void RoomFavorite(RoomSong s)
+        {
+            if (s == null) return;
+            var mine = RoomMine(s);
+            if (mine != null)
+            {
+                Lib.SetFav(mine, !mine.Fav);
+                Toast(mine.Fav ? "Added " + mine.Name + " to Favorites" : "Removed " + mine.Name + " from Favorites");
+                return;
+            }
+            SaveRoomSong(s, true);
+        }
+
+        // a room's song copied into your music folder ("From Listen together"), then into your library
+        public void SaveRoomSong(RoomSong s, bool fav)
+        {
+            if (s == null || Room == null || savingRoom.Contains(s.Qid)) return;
+            if (RoomMine(s) is Track have) { Toast(have.Name + " is already in your library"); return; }
+            var file = Room.FileFor(s);
+            if (file == null || !File.Exists(file)) { Toast("The song is still on its way. Try again in a moment."); return; }
+            try
+            {
+                var root = Prefs.Folders.FirstOrDefault(Directory.Exists);
+                if (root == null)
+                {
+                    root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "AURA");
+                    Directory.CreateDirectory(root);
+                    Prefs.Folders.Add(root); Prefs.Save();
+                }
+                var dir = Path.Combine(root, "From Listen together");
+                Directory.CreateDirectory(dir);
+                var bad = Path.GetInvalidFileNameChars();
+                var baseName = new string(((s.Artist.Length > 0 ? s.Artist + " - " : "") + s.Name).Select(c => bad.Contains(c) ? '_' : c).ToArray()).Trim().TrimEnd('.');
+                if (baseName.Length > 120) baseName = baseName.Substring(0, 120);
+                var ext = Path.GetExtension(file);
+                var dest = Path.Combine(dir, baseName + ext);
+                for (int n = 2; File.Exists(dest); n++) dest = Path.Combine(dir, baseName + " (" + n + ")" + ext);
+                File.Copy(file, dest);
+                savingRoom.Add(s.Qid);
+                lock (afterScan) afterScan.Add((dest, fav, s.Qid));
+                roomMine.Remove(s.Qid);
+                Toast("Saving " + s.Name + " to your library…");
+                Rescan();
+            }
+            catch (Exception e) { App.Log("save room song: " + e.Message); Toast("Couldn't save the song: " + e.Message); }
+        }
+
+        // after a scan: the room songs that were just saved get their heart
+        void AfterScanSaved()
+        {
+            List<(string path, bool fav, string qid)> todo;
+            lock (afterScan) { todo = afterScan.ToList(); }
+            foreach (var x in todo)
+            {
+                var t = Lib.Tracks.FirstOrDefault(tr => string.Equals(tr.Path, x.path, StringComparison.OrdinalIgnoreCase));
+                if (t == null) continue;
+                lock (afterScan) afterScan.Remove(x);
+                savedRoom[x.qid] = t.Id;
+                if (x.fav && !t.Fav) Lib.SetFav(t, true);
+                Toast(x.fav ? "Saved " + t.Name + " to your library and Favorites" : "Saved " + t.Name + " to your library");
+            }
+            savingRoom.Clear();
+            lock (afterScan) foreach (var x in afterScan) savingRoom.Add(x.qid);
+            roomMine.Clear();
+            Page?.Invalidate(); Bar?.Invalidate();
+        }
 
         public void AddToRoom(IList<Track> tracks)
         {

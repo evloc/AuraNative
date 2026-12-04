@@ -5,9 +5,9 @@ import { ActivityIndicator, ScrollView, StyleSheet, Switch, Text, TextInput, Vie
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { toggle, usePlayer } from "@/lib/player";
-import { itemOf, join, leave, useRoom } from "@/lib/room";
+import { itemOf, join, leave, roomFavorite, roomMine, useRoom } from "@/lib/room";
 import { RoomSong, showCode } from "@/lib/roomCore";
-import { setSettings, useSettings } from "@/lib/store";
+import { setSettings, useSettings, useSongs } from "@/lib/store";
 import { BAR_SPACE } from "@/ui/bar";
 import { Btn, Cover, Icon, IconBtn, Screen, SectionTitle, Tap, useAccent } from "@/ui/kit";
 import { C, F, R, alpha, mix, onColor } from "@/ui/theme";
@@ -92,6 +92,7 @@ function InRoom() {
   const room = useRoom();
   const accent = useAccent();
   const playing = usePlayer((p) => p.playing);
+  useSongs();      // the heart follows your library
   const c = room.client!;
   const st = c.state;
   const now = st?.Now ?? null;
@@ -133,6 +134,7 @@ function InRoom() {
             <Text style={[F.h3, { color: C.text, marginTop: 3 }]} numberOfLines={1}>{now?.Title || "Add a song to start"}</Text>
             {now ? <Text style={[F.small, { color: C.sub, marginTop: 2 }]} numberOfLines={1}>{now.Artist}{now.By ? ` · added by ${now.By}` : ""}{now.Radio ? " · radio" : ""}</Text> : null}
           </View>
+          {now ? <IconBtn name={roomMine(now.Qid)?.favorite ? "heart" : "heart-outline"} size={22} color={roomMine(now.Qid)?.favorite ? accent : C.text} onPress={() => roomFavorite(now.Qid)} style={{ marginRight: 4 }} /> : null}
           <IconBtn name={st?.Playing && playing ? "pause" : "play"} size={24} bg={accent} color={onColor(accent)} onPress={toggle} />
           <IconBtn name="play-forward" size={22} onPress={() => void c.skip()} style={{ marginLeft: 4 }} />
         </Tap>

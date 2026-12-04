@@ -8,8 +8,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { mainArtist, norm } from "@/lib/groups";
 import { parse } from "@/lib/lyrics";
 import { cycleRepeat, next, prev, seek, setShuffle, sleepIn, toggle, usePlayer } from "@/lib/player";
-import { roomLyrics, useRoom } from "@/lib/room";
-import { toggleFavorite, useSong } from "@/lib/store";
+import { roomFavorite, roomLyrics, roomMine, useRoom } from "@/lib/room";
+import { toggleFavorite, useSong, useSongs } from "@/lib/store";
 import { Cover, Icon, IconBtn, Tap, useAccent } from "@/ui/kit";
 import { LyricsView } from "@/ui/lyricsView";
 import { Scrubber } from "@/ui/scrubber";
@@ -30,6 +30,9 @@ export default function NowPlaying() {
   const sleepAt = usePlayer((p) => p.sleepAt);
   const room = useRoom();
   const song = useSong(now?.song?.id);
+  const songs = useSongs();
+  // in a room: your own copy of the room's song, if you have it
+  const roomSong = useMemo(() => (now?.key.startsWith("room:") ? roomMine(now.key.slice(5)) : undefined), [now?.key, songs, room.version]); // eslint-disable-line react-hooks/exhaustive-deps
   const accent = useAccent();
   const [showLyrics, setShowLyrics] = useState(false);
 
@@ -116,6 +119,9 @@ export default function NowPlaying() {
             </Text>
           </Tap>
           {song ? <IconBtn name={song.favorite ? "heart" : "heart-outline"} color={song.favorite ? accent : C.text} size={26} onPress={() => toggleFavorite(song.id)} /> : null}
+          {inRoom && now.key.startsWith("room:") ? (
+            <IconBtn name={roomSong?.favorite ? "heart" : "heart-outline"} color={roomSong?.favorite ? accent : C.text} size={26} onPress={() => roomFavorite(now.key.slice(5))} />
+          ) : null}
         </View>
 
         <View style={{ marginTop: 18 }}>

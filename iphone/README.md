@@ -33,6 +33,8 @@ Nothing here changes the Windows app or its releases.
 - **Listen together** — type the 6-letter room code from AURA on the PC (or paste the link) and
   hear the same song at the same second. Pause / play / skip for everyone, add the host's songs,
   send songs from your phone, room radio, Up next, Played in this room, and the host's lyrics.
+  The heart favorites the room's song in your phone's library — or saves it onto the phone first
+  if you don't have it.
   Rooms are started on the PC.
 - **More** — stats (songs, plays, time listened), your name, read song info again, find lyrics for
   every song, cover colors on/off.
@@ -42,12 +44,12 @@ Nothing here changes the Windows app or its releases.
 GitHub builds it on one of its Macs:
 
 ```
-git tag iphone-v1.0.2
-git push origin iphone-v1.0.2
+git tag iphone-v1.0.3
+git push origin iphone-v1.0.3
 ```
 
 When the "Build AURA for iPhone" run finishes (about 15–25 minutes, see the Actions tab), the
-release **AURA for iPhone 1.0.2** has **AURA.ipa**. Install it with **Sideloadly**: plug in the
+release **AURA for iPhone 1.0.3** has **AURA.ipa**. Install it with **Sideloadly**: plug in the
 iPhone, drag AURA.ipa in, sign in with your Apple ID, press Start. On the phone: Settings →
 General → VPN & Device Management → trust your Apple ID, and turn on Developer Mode if asked.
 

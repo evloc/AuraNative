@@ -98,6 +98,11 @@ namespace Aura
         public Image Art => Room ? (f.RoomAudio.Track is Track t && Aura.Art.Get(t) is Image i ? i : f.Room.ArtFor(f.Room.State.Now)) : Aura.Art.Get(f.Player.Current);
         public void Toggle() => f.PlayPause();
         public void Next() => f.NextSong();
+        // the heart: in a room, your own copy of the song (saved into your library first if you don't have it)
+        public Track Mine => Room ? f.RoomMine(f.Room.State.Now) : f.Player.Current;
+        public bool Fav => Mine?.Fav == true;
+        public void ToggleFav() { if (Room) f.RoomFavorite(f.Room.State.Now); else if (f.Player.Current is Track t) f.Lib.SetFav(t, !t.Fav); }
+        public string FavTip => Room ? f.RoomFavTip(f.Room.State.Now) : Fav ? "Remove from Favorites" : "Add to Favorites";
         public void Prev() { if (!Room) f.Player.Prev(); }
         public void Seek(double s) { if (!Room) f.Player.Seek(s); }
         public bool CanSeek => !Room;

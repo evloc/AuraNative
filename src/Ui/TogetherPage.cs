@@ -118,7 +118,16 @@ namespace Aura
                 var pr = new RectangleF(tx, cr.Bottom - Theme.F(40), Theme.F(44), Theme.F(44));
                 PlayButton(g, "toggle", pr, st.Playing, room.Toggle, st.Playing ? "Pause for everyone" : "Play for everyone");
                 IconButton(g, "skip", new RectangleF(pr.Right + Theme.F(14), pr.Y + Theme.F(4), Theme.F(36), Theme.F(36)), "next", room.Skip, "Skip, for everyone");
-                Pill(g, "lyrics", pr.Right + Theme.F(64), pr.Y + Theme.F(4), "Lyrics", () => shell.Go(new Route("now")), false, "mic", 36, "The room's song in Now Playing, with its lyrics");
+                float lx = pr.Right + Theme.F(64);
+                if (shell is MainForm mf)
+                {
+                    var mine = mf.RoomMine(now);
+                    IconButton(g, "rfav", new RectangleF(lx, pr.Y + Theme.F(3), Theme.F(38), Theme.F(38)), mf.RoomSaving(now) ? "download" : "heart", () => mf.RoomFavorite(now), mf.RoomFavTip(now), mine?.Fav == true, filled: mine?.Fav == true, circleBg: true, dot: false);
+                    lx += Theme.F(48);
+                    if (mine == null && !mf.RoomSaving(now))
+                        lx = Pill(g, "rsave", lx, pr.Y + Theme.F(4), "Save to my library", () => mf.SaveRoomSong(now, false), false, "download", 36, "Keep this song: it's copied into your music folder (From Listen together)").Right + Theme.F(8);
+                }
+                Pill(g, "lyrics", lx, pr.Y + Theme.F(4), "Lyrics", () => shell.Go(new Route("now")), false, "mic", 36, "The room's song in Now Playing, with its lyrics");
             }
             y = card.Bottom + Theme.F(34);
 

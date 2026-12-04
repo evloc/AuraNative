@@ -674,7 +674,8 @@ namespace Aura
                     N.CanSeek ? x => { if (d > 0) N.Seek(Math.Max(0, Math.Min(1, (x - lx) / lw)) * d); } : (Action<float>)null);
             }
             xx = bx + bw - rightW;
-            if (t != null && t.Id > 0) Btn("fav", t.Fav ? "heartfill" : "heart", () => shell.Lib.SetFav(t, !t.Fav), t.Fav ? "Remove from Favorites" : "Add to Favorites", t.Fav ? on : dim, ib);
+            if (inRoom) Btn("fav", N.Fav ? "heartfill" : "heart", N.ToggleFav, N.FavTip, N.Fav ? on : dim, ib);
+            else if (t != null && t.Id > 0) Btn("fav", t.Fav ? "heartfill" : "heart", () => shell.Lib.SetFav(t, !t.Fav), t.Fav ? "Remove from Favorites" : "Add to Favorites", t.Fav ? on : dim, ib);
             Btn("vol", P.Volume <= 0 ? "mute" : "volume", () => P.Volume = P.Volume > 0 ? 0 : 70, "Volume " + P.Volume + "% (scroll to change)", dim, ib);
         }
 

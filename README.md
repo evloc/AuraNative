@@ -19,7 +19,9 @@
   and skip work for everyone; drag songs in the queue to move them. Room
   radio keeps it going with similar songs when the queue runs out. Now
   Playing, the lyrics, full screen and Discord follow the room's song, and
-  Played in this room can be saved as a playlist. If AURA closes while you're
+  Played in this room can be saved as a playlist. The heart favorites the
+  room's song in your own library — and if you don't have it, saves it there
+  first (your music folder → From Listen together). If AURA closes while you're
   in a friend's room, it rejoins by itself. Past rooms keeps every room with
   the songs that played. The code is looked up on ntfy.sh (free, no account). The link goes through
   Cloudflare's free quick tunnels (AURA downloads their helper, about 60 MB,

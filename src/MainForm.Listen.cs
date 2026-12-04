@@ -58,7 +58,10 @@ namespace Aura
                 case Keys.P: TogglePerformance(); return true;
                 case Keys.N: if (Current?.Kind == "now") Back(); else Go(new Route("now")); return true;
                 case Keys.Q: if (Current?.Kind == "queue") Back(); else Go(new Route("queue")); return true;
-                case Keys.F: if (t != null) { Lib.SetFav(t, !t.Fav); Toast(t.Fav ? "Added to Favorites" : "Removed from Favorites"); } return true;
+                case Keys.F:
+                    if (Now.Room) Now.ToggleFav();
+                    else if (t != null) { Lib.SetFav(t, !t.Fav); Toast(t.Fav ? "Added to Favorites" : "Removed from Favorites"); }
+                    return true;
                 case Keys.OemOpenBrackets: if (t != null) { Player.SetLoop(Player.Position, Player.LoopB > Player.Position ? Player.LoopB : Math.Min(Player.Duration, Player.Position + 8)); Toast("Loop starts at " + Theme.Time(Player.LoopA)); } return true;
                 case Keys.OemCloseBrackets: if (t != null) { Player.SetLoop(Player.LoopA >= 0 ? Player.LoopA : 0, Player.Position); Toast("Loop ends at " + Theme.Time(Player.LoopB)); } return true;
                 case Keys.OemPipe: case Keys.OemBackslash: Player.ClearLoop(); Toast("Loop off"); return true;

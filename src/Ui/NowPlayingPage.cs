@@ -344,6 +344,15 @@ namespace Aura
             bx += Theme.F(48);
             IconButton(g, "rnext", new RectangleF(bx, ty + Theme.F(3), Theme.F(34), Theme.F(34)), "next", n.Next, "Skip, for everyone in the room");
             bx += Theme.F(44);
+            // your heart for it: your own copy, or saved into your library first
+            if (shell is MainForm mf)
+            {
+                var mine = mf.RoomMine(rs);
+                IconButton(g, "rfav", new RectangleF(bx, ty + Theme.F(1), Theme.F(38), Theme.F(38)), mf.RoomSaving(rs) ? "download" : "heart", () => mf.RoomFavorite(rs), mf.RoomFavTip(rs), mine?.Fav == true, filled: mine?.Fav == true, circleBg: true, dot: false);
+                bx += Theme.F(48);
+                if (mine == null && !mf.RoomSaving(rs))
+                    bx = Pill(g, "rsave", bx, ty + Theme.F(2), "Save to my library", () => mf.SaveRoomSong(rs, false), false, "download", 36, "Keep this song: it's copied into your music folder (From Listen together)").Right + Theme.F(8);
+            }
             var l = shownLyrics;
             if (l != null) bx = Pill(g, "full", bx, ty + Theme.F(2), "Full screen", shell.FullScreenLyrics, false, "expand", 36, "Full-screen lyrics (F11)").Right + Theme.F(8);
             Pill(g, "room", bx, ty + Theme.F(2), "The room", () => shell.Go(new Route("together")), false, "together", 36, "Who's here, and what's up next");

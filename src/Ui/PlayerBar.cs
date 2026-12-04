@@ -57,7 +57,13 @@ namespace Aura
             }
             else if (rs != null)
             {
-                Theme.Write(g, rnow?.Name ?? "Nothing playing in the room", Theme.Font(14.5f, FontStyle.Regular, true), Theme.Text, new RectangleF(tx, h / 2 - Theme.F(22), tw + Theme.F(30), Theme.F(22)));
+                Theme.Write(g, rnow?.Name ?? "Nothing playing in the room", Theme.Font(14.5f, FontStyle.Regular, true), Theme.Text, new RectangleF(tx, h / 2 - Theme.F(22), tw, Theme.F(22)));
+                if (rnow != null && shell is MainForm mf)
+                {
+                    var mine = mf.RoomMine(rnow);
+                    IconButton(g, "rfav", new RectangleF(x + leftW - Theme.F(34), h / 2 - Theme.F(16), Theme.F(32), Theme.F(32)), mf.RoomSaving(rnow) ? "download" : "heart",
+                        () => mf.RoomFavorite(rnow), mf.RoomFavTip(rnow), mine?.Fav == true, filled: mine?.Fav == true, dot: false);
+                }
                 Theme.Write(g, "Listen together" + (rnow != null && rnow.Artist.Length > 0 ? " · " + rnow.Artist : ""), Theme.Font(12.5f), Theme.AccentText, new RectangleF(tx, h / 2 + Theme.F(1), tw + Theme.F(30), Theme.F(20)));
                 AddHit("roomtitle", new RectangleF(tx, h / 2 - Theme.F(22), tw, Theme.F(44)), () => shell.Go(new Route("together")));
             }
