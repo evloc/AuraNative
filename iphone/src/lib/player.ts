@@ -150,7 +150,7 @@ function load(id: string, play = true, at = 0) {
     if (s.loaded || s.now?.key !== id) return;
     let there = true;
     try { there = new File(song.uri!).exists; } catch {}
-    say(there ? `"${song.title}" won't play — iPhone can't read this file (${(song.uri!.split(".").pop() || "").toUpperCase()})` : `"${song.title}" won't play — its file is missing. Add the song again.`);
+    say(there ? `"${song.title}" won't play — iPhone can't read this file (${(song.uri!.split(".").pop() || "").toUpperCase()})` : `"${song.title}" won't play — its file is missing. More → Check song files to get it back.`);
     console.warn("AURA couldn't play", song.uri);
   }, 6000);
 }

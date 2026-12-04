@@ -3,10 +3,10 @@
 // A .lrc file picked along with a song with the same name becomes its timed lyrics.
 import { getAudioMetadata } from "@missingcore/audio-metadata";
 import * as DocumentPicker from "expo-document-picker";
-import { File, Paths } from "expo-file-system";
+import { Directory, File, Paths } from "expo-file-system";
 
 import { accentOf } from "./colors";
-import { ensure, extOf, musicFolder, saveCover, web } from "./files";
+import { ensure, extOf, fileExists, musicFolder, saveCover, web } from "./files";
 import { say, setJob } from "./jobs";
 import { addSongs, getState, updateSong, updateSongs } from "./store";
 import { Song } from "./types";
@@ -48,14 +48,23 @@ export async function importFiles(items: { uri: string; name: string }[]) {
   if (!audio.length && !lrcs.length) { say("Those aren't songs (MP3, M4A, FLAC, WAV…)"); return; }
   ensure(musicFolder);
   const added: Song[] = [];
-  const known = new Set(getState().songs.map((s) => stemKey(originalName(s.uri))));
+  // a song already in AURA: skipped if its file is here; if its file went missing, the new copy
+  // reconnects it (plays, favorites, playlists and lyrics stay)
+  const byName = new Map<string, Song>(), byTitle = new Map<string, Song>();
+  for (const s of getState().songs) {
+    byName.set(stemKey(originalName(s.uri)), s);
+    if (!fileExists(s.uri)) byTitle.set(stemKey(s.title), s);
+  }
+  const relinked = new Map<string, Partial<Song>>();
   let skipped = 0;
   setJob({ label: "Adding songs", done: 0, total: audio.length });
   let i = 0;
   for (const item of audio) {
     i++;
     const safe = item.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    if (known.has(stemKey(safe))) { skipped++; continue; }
+    const guess = splitName(cleanTitle(item.name));
+    const match = byName.get(stemKey(safe)) ?? byTitle.get(stemKey(guess.title));
+    if (match && !relinked.has(match.id) && fileExists(match.uri)) { skipped++; continue; }
     const id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
     const src = new File(item.uri);
     const dest = new File(musicFolder, `${id}-${safe}`);
@@ -63,14 +72,15 @@ export async function importFiles(items: { uri: string; name: string }[]) {
       src.copy(dest);
       // the picker hands over a copy in the cache; once it's in AURA's folder, free that space
       try { if (item.uri.startsWith(Paths.cache.uri)) src.delete(); } catch {}
-      const guess = splitName(cleanTitle(item.name));
-      added.push({ id, title: guess.title, artist: guess.artist ?? "Unknown Artist", uri: dest.uri, addedAt: Date.now(), plays: 0 });
+      if (match && !relinked.has(match.id)) { relinked.set(match.id, { uri: dest.uri }); byTitle.delete(stemKey(match.title)); }
+      else added.push({ id, title: guess.title, artist: guess.artist ?? "Unknown Artist", uri: dest.uri, addedAt: Date.now(), plays: 0 });
     } catch (e) {
       console.warn("AURA couldn't copy", item.name, e);
     }
     if (i % 5 === 0) setJob({ label: "Adding songs", done: i, total: audio.length });
   }
   addSongs(added);
+  updateSongs(relinked);
   setJob(null);
   // .lrc files go with the song of the same name
   let lyrics = 0;
@@ -81,6 +91,7 @@ export async function importFiles(items: { uri: string; name: string }[]) {
     try { updateSong(song.id, { lyrics: await new File(l.uri).text(), lyricsFrom: "a .lrc file" }); lyrics++; } catch {}
   }
   const parts = [];
+  if (relinked.size) parts.push(`Reconnected ${relinked.size} song${relinked.size === 1 ? "" : "s"}`);
   if (added.length) parts.push(`Added ${added.length} song${added.length === 1 ? "" : "s"}`);
   if (skipped) parts.push(`${skipped} already here`);
   if (lyrics) parts.push(`lyrics for ${lyrics}`);
@@ -148,4 +159,34 @@ export async function fillAccents() {
       await new Promise((r) => setTimeout(r, 30));
     }
   } finally { filling = false; }
+}
+
+// songs whose file went missing: look through everything AURA can see on the phone for a file
+// with the same name, and reconnect the song to it
+export function findLostFiles(): { found: number; missing: number } {
+  const lost = getState().songs.filter((s) => !fileExists(s.uri));
+  if (!lost.length || web) return { found: 0, missing: 0 };
+  const files = new Map<string, string>();
+  const walk = (d: Directory, depth: number) => {
+    if (depth > 6) return;
+    let items: (Directory | File)[] = [];
+    try { items = d.list(); } catch { return; }
+    for (const it of items) {
+      if (it instanceof Directory) walk(it, depth + 1);
+      else if (AUDIO.includes(extOf(it.name))) {
+        files.set(stemKey(originalName(it.uri)), it.uri);
+        const t = splitName(cleanTitle(originalName(it.uri))).title;
+        if (!files.has(stemKey(t))) files.set(stemKey(t), it.uri);
+      }
+    }
+  };
+  walk(Paths.document, 0);
+  walk(Paths.cache, 0);
+  const fix = new Map<string, Partial<Song>>();
+  for (const s of lost) {
+    const uri = files.get(stemKey(originalName(s.uri))) ?? files.get(stemKey(s.title));
+    if (uri) fix.set(s.id, { uri });
+  }
+  updateSongs(fix);
+  return { found: fix.size, missing: lost.length - fix.size };
 }

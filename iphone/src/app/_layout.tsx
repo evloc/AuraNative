@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { AppState, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
-import { fillAccents } from "@/lib/importer";
+import { fillAccents, findLostFiles } from "@/lib/importer";
 import { autoFind } from "@/lib/lyrics";
 import { getPlayer, restore, songsChanged } from "@/lib/player";
 import { flushSaves, getState, load, subscribe, useReady } from "@/lib/store";
@@ -28,6 +28,8 @@ async function start() {
     await restore();
   }
   subscribe(songsChanged);
+  // songs whose file moved: found again if it's anywhere on the phone
+  try { findLostFiles(); } catch {}
   // lyrics for each song as it plays (when that's turned on)
   let last = "";
   setInterval(() => {

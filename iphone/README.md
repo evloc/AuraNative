@@ -42,12 +42,12 @@ Nothing here changes the Windows app or its releases.
 GitHub builds it on one of its Macs:
 
 ```
-git tag iphone-v1.0.1
-git push origin iphone-v1.0.1
+git tag iphone-v1.0.2
+git push origin iphone-v1.0.2
 ```
 
 When the "Build AURA for iPhone" run finishes (about 15–25 minutes, see the Actions tab), the
-release **AURA for iPhone 1.0.1** has **AURA.ipa**. Install it with **Sideloadly**: plug in the
+release **AURA for iPhone 1.0.2** has **AURA.ipa**. Install it with **Sideloadly**: plug in the
 iPhone, drag AURA.ipa in, sign in with your Apple ID, press Start. On the phone: Settings →
 General → VPN & Device Management → trust your Apple ID, and turn on Developer Mode if asked.
 

@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { fileExists } from "@/lib/files";
 import { artistsOf, fmtLong } from "@/lib/groups";
-import { fillAccents, pickAndImport, readTags } from "@/lib/importer";
+import { fillAccents, findLostFiles, pickAndImport, readTags } from "@/lib/importer";
 import { autoFind } from "@/lib/lyrics";
 import { say, setJob } from "@/lib/jobs";
 import { sleepIn, usePlayer } from "@/lib/player";
@@ -49,14 +49,15 @@ export default function More() {
 
   // songs whose file isn't on the phone (they can't play)
   const checkFiles = () => {
+    const { found } = findLostFiles();
     const all = getState().songs;
     const missing = all.filter((s) => !fileExists(s.uri));
-    if (!missing.length) { say(`All ${all.length} songs have their files`); return; }
+    if (!missing.length) { say(found ? `Found the files for ${found} songs. All ${all.length} songs can play.` : `All ${all.length} songs have their files`); return; }
     showSheet({
       title: `${missing.length} of ${all.length} songs are missing their file`,
-      sub: missing.slice(0, 3).map((s) => s.title).join(", ") + (missing.length > 3 ? "…" : ""),
+      sub: (found ? `Found ${found} on the phone. ` : "") + "Pick the same songs from Files to reconnect them — plays, favorites, playlists and lyrics stay.",
       items: [
-        { label: "Add songs again (Files app)", icon: "add-circle-outline", onPress: () => void pickAndImport() },
+        { label: "Pick the songs again (Files app)", icon: "add-circle-outline", onPress: () => void pickAndImport() },
         { label: `Remove the ${missing.length} missing songs`, icon: "trash-outline", danger: true, onPress: () => confirmRemove(missing) },
       ],
     });
