@@ -116,10 +116,20 @@ export async function load() {
       }
     }
   }
+  // songs whose address was lost: look again with the first iPhone AURA's saved address
+  let oldUris: Map<string, string> | null = null;
+  if ((songs ?? []).some((s) => !s.uri)) {
+    const old = await read<any[]>(OLD.songs);
+    oldUris = new Map((old ?? []).filter((o) => o?.id && o.uri).map((o) => [String(o.id), String(o.uri)]));
+  }
+  let fixed = false;
   songs = (songs ?? []).map((s) => {
-    const uri = rebase(s.uri), coverUri = rebase(s.coverUri);
-    return uri === s.uri && coverUri === s.coverUri ? s : { ...s, uri, coverUri };
+    const uri = rebase(s.uri ?? oldUris?.get(s.id)), coverUri = rebase(s.coverUri);
+    if (uri === s.uri && coverUri === s.coverUri) return s;
+    fixed = true;
+    return { ...s, uri, coverUri };
   });
+  if (fixed && !migrate.includes("songs")) migrate.push("songs");
   set({ ready: true, songs, playlists: playlists ?? [], history: history ?? [], settings }, migrate);
 }
 

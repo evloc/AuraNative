@@ -21,7 +21,8 @@ Nothing here changes the Windows app or its releases.
 - **Now Playing** — big cover over a blurred copy of it, colors from the cover, drag to jump,
   shuffle, repeat (all / one), favorite, sleep timer, up next (reorder or take songs out), and
   **lyrics** that light up line by line (tap a line to jump there).
-- **Lock screen and Control Center** — play, pause, next and previous, with the cover.
+- **Lock screen and Control Center** — the song and cover, play / pause and jump 15 seconds.
+  When a song ends the next one starts, also with the screen locked.
 - **Lyrics** — found on LRCLIB as songs play (More → settings), or Find lyrics from a song's
   menu, or type / paste your own (plain or timed `[01:02.50]` lines).
 - **Edit info** — title, artist, album, album artist, era, year, track number, lyrics.
@@ -41,12 +42,12 @@ Nothing here changes the Windows app or its releases.
 GitHub builds it on one of its Macs:
 
 ```
-git tag iphone-v1.0.0
-git push origin iphone-v1.0.0
+git tag iphone-v1.0.1
+git push origin iphone-v1.0.1
 ```
 
 When the "Build AURA for iPhone" run finishes (about 15–25 minutes, see the Actions tab), the
-release **AURA for iPhone 1.0.0** has **AURA.ipa**. Install it with **Sideloadly**: plug in the
+release **AURA for iPhone 1.0.1** has **AURA.ipa**. Install it with **Sideloadly**: plug in the
 iPhone, drag AURA.ipa in, sign in with your Apple ID, press Start. On the phone: Settings →
 General → VPN & Device Management → trust your Apple ID, and turn on Developer Mode if asked.
 

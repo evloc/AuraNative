@@ -1,8 +1,9 @@
-// Playing music. iOS's own queue player does the playing, so the lock screen and Control Center
-// (play, pause, next, previous) keep working while AURA is in the background. AURA keeps the
-// real order of songs here and hands iOS the playing song plus the one after it.
+// Playing music: one song at a time on iOS's player (the same kind the first iPhone AURA used),
+// with AURA keeping the order. When a song ends, AURA starts the next one — also with the screen
+// locked. The lock screen and Control Center show the song with play / pause.
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { AudioPlaylist, createAudioPlaylist, setAudioModeAsync } from "expo-audio";
+import { AudioPlayer, createAudioPlayer, setAudioModeAsync } from "expo-audio";
+import { File } from "expo-file-system";
 import { useSyncExternalStore } from "react";
 
 import { accentOf } from "./colors";
@@ -50,10 +51,10 @@ export function usePlayer<T>(pick: (p: PState) => T): T {
 }
 
 // ---- the iOS side
-let pl: AudioPlaylist | null = null;
-let native: string[] = [];             // what iOS has, in its order (song ids, or "room:" ids)
-let cur = -1;                          // where iOS is in it
+let ap: AudioPlayer | null = null;
+let loadedKey = "";                    // the song (or "room:" song) in the player
 let lockOn = false;
+let watchdog: ReturnType<typeof setTimeout> | undefined;
 
 export function itemFor(id: string): NowItem | null {
   const song = getSong(id);
@@ -67,20 +68,17 @@ async function session() {
   } catch (e) { console.warn("AURA couldn't set up background audio:", e); }
 }
 
-function ensure(): AudioPlaylist {
-  if (pl) return pl;
-  pl = createAudioPlaylist({ sources: [], updateInterval: 250, loop: "none" });
-  pl.addListener("playlistStatusUpdate", (st) => {
+function ensure(): AudioPlayer {
+  if (ap) return ap;
+  ap = createAudioPlayer(null, { updateInterval: 250 });
+  ap.addListener("playbackStatusUpdate", (st) => {
     const n: Partial<PState> = { playing: st.playing, time: st.currentTime || 0, duration: st.duration || 0, loaded: st.isLoaded, buffering: st.isBuffering };
     if (st.playing !== s.playing || Math.abs((st.currentTime || 0) - s.time) > 0.2 || st.isLoaded !== s.loaded || st.duration !== s.duration || st.isBuffering !== s.buffering) set(n);
+    if (st.isLoaded && watchdog) { clearTimeout(watchdog); watchdog = undefined; }
     heard(st.currentTime || 0, st.playing, st.duration || 0);
-    if ((st as any).didJustFinish && !s.room) {
-      if (s.sleepAt === -1) { set({ sleepAt: 0 }); pl?.pause(); }
-      else if (cur === native.length - 1 && s.repeat !== "one") ended();
-    }
+    if (st.didJustFinish && !s.room) finished();
   });
-  pl.addListener("trackChanged", ({ currentIndex }) => moved(currentIndex));
-  return pl;
+  return ap;
 }
 
 function meta(it: NowItem) {
@@ -96,7 +94,7 @@ function showOnLockScreen(it: NowItem) {
   const p = ensure();
   try {
     if (!lockOn) {
-      p.setActiveForLockScreen(true, meta(it), { showNextTrack: true, showPreviousTrack: true, showSeekForward: false, showSeekBackward: false });
+      p.setActiveForLockScreen(true, meta(it), { showSeekForward: true, showSeekBackward: true, seekForwardIntervalSeconds: 15, seekBackwardIntervalSeconds: 15 });
       lockOn = true;
     } else p.updateLockScreenMetadata(meta(it));
   } catch (e) { console.warn("AURA couldn't show the song on the lock screen:", e); }
@@ -104,21 +102,9 @@ function showOnLockScreen(it: NowItem) {
 
 // ---- which song comes next
 function nextId(): string | null {
-  if (s.repeat === "one") return null;
   if (s.pos + 1 < s.queue.length) return s.queue[s.pos + 1];
   if (s.repeat === "all" && s.queue.length) return s.queue[0];
   return null;
-}
-
-// iOS gets the song after this one, so it can go straight on (and the lock screen's next works)
-function syncNext() {
-  if (!pl || s.room) return;
-  if (cur < 0) return;
-  const want = nextId();
-  const uri = want ? getSong(want)?.uri : undefined;
-  if (native.length === cur + 2 && native[cur + 1] === want && uri) return;
-  for (let i = native.length - 1; i > cur; i--) { try { pl.remove(i); } catch {} native.splice(i, 1); }
-  if (want && uri) { pl.add({ uri }); native.push(want); }
 }
 
 function nowFor(id: string) {
@@ -133,53 +119,46 @@ function nowFor(id: string) {
   }
 }
 
-// iOS moved to another song (it finished, or next/previous from the lock screen)
-function moved(index: number) {
-  if (s.room) return;
-  const id = native[index];
-  if (!id || index === cur) return;
-  cur = index;
-  let pos = s.pos, upNext = s.upNext;
-  if (s.queue[s.pos + 1] === id) { pos = s.pos + 1; upNext = Math.max(0, upNext - 1); }
-  else if (s.repeat === "all" && s.pos === s.queue.length - 1 && s.queue[0] === id) pos = 0;
-  else if (s.queue[s.pos - 1] === id) pos = s.pos - 1;
-  else pos = Math.max(0, s.queue.indexOf(id));
-  set({ pos, upNext });
-  resetHeard();
-  nowFor(id);
-  syncNext();
-  save();
+// the song ended: the same one again (repeat one), the next one, or stop
+function finished() {
+  if (s.sleepAt === -1) { set({ sleepAt: 0, playing: false }); return; }
+  if (s.repeat === "one" && s.now) { void ap?.seekTo(0); ap?.play(); resetHeard(); return; }
+  const n = nextId();
+  if (!n) { set({ playing: false }); void ap?.seekTo(0); ap?.pause(); save(); return; }
+  set({ pos: s.queue.indexOf(n, s.pos + 1 < s.queue.length ? s.pos + 1 : 0), upNext: Math.max(0, s.upNext - 1) });
+  load(n);
 }
 
-function ended() {
-  set({ playing: false });
-  save();
-}
-
-// start a song (and iOS's list over)
+// start a song
 function load(id: string, play = true, at = 0) {
   const song = getSong(id);
   if (!song?.uri) { say("That song's file isn't on this phone anymore"); return; }
   void session();
   const p = ensure();
-  p.clear();
-  native = [id];
-  cur = 0;
-  p.add({ uri: song.uri });
-  p.loop = s.repeat === "one" ? "single" : "none";
+  p.replace({ uri: song.uri });
+  loadedKey = id;
   resetHeard();
   nowFor(id);
-  syncNext();
   if (at > 1) void p.seekTo(at);
   if (play) p.play();
-  set({ time: at, playing: play });
+  set({ time: at, playing: play, loaded: false, duration: 0 });
   save();
+  // if the song doesn't start, say why instead of sitting at 0:00
+  if (watchdog) clearTimeout(watchdog);
+  watchdog = setTimeout(() => {
+    watchdog = undefined;
+    if (s.loaded || s.now?.key !== id) return;
+    let there = true;
+    try { there = new File(song.uri!).exists; } catch {}
+    say(there ? `"${song.title}" won't play — iPhone can't read this file (${(song.uri!.split(".").pop() || "").toUpperCase()})` : `"${song.title}" won't play — its file is missing. Add the song again.`);
+    console.warn("AURA couldn't play", song.uri);
+  }, 6000);
 }
 
 // ---- what the buttons do
 export function playList(ids: string[], startId?: string, shuffle?: boolean) {
   const list = ids.filter((id) => !!getSong(id)?.uri);
-  if (!list.length) return;
+  if (!list.length) { say("That song's file isn't on this phone. Add it again: Library → +"); return; }
   if (s.room) { say("Leave the room first to play your own music"); return; }
   const sh = shuffle ?? s.shuffle;
   const first = startId && list.includes(startId) ? startId : sh ? list[Math.floor(Math.random() * list.length)] : list[0];
@@ -193,32 +172,31 @@ export function toggle() {
   if (s.room) { roomHooks.toggle?.(); return; }
   const p = ensure();
   if (!s.now && s.queue.length) { load(s.queue[Math.max(0, s.pos)]); return; }
-  if (!native.length && s.now) { load(s.now.key, true, s.time); return; }
+  if (s.now && loadedKey !== s.now.key) { load(s.now.key, true, s.time); return; }
   if (s.playing) p.pause(); else { void session(); p.play(); }
 }
 
 export function next() {
   if (s.room) { roomHooks.skip?.(); return; }
-  if (!pl || !s.now) return;
-  if (cur >= 0 && cur + 1 < native.length) { pl.next(); return; }
-  const n = s.pos + 1 < s.queue.length ? s.queue[s.pos + 1] : s.queue[0];
-  if (n) { set({ pos: s.queue.indexOf(n), upNext: Math.max(0, s.upNext - 1) }); load(n, s.playing || true); }
+  if (!s.now) return;
+  const i = s.pos + 1 < s.queue.length ? s.pos + 1 : 0;
+  const n = s.queue[i];
+  if (n) { set({ pos: i, upNext: Math.max(0, s.upNext - 1) }); load(n); }
 }
 
 export function prev() {
-  if (s.room || !pl || !s.now) return;
-  if (s.time > 3) { void pl.seekTo(0); return; }
-  const p = s.pos > 0 ? s.queue[s.pos - 1] : s.repeat === "all" ? s.queue[s.queue.length - 1] : null;
-  if (!p) { void pl.seekTo(0); return; }
-  if (cur > 0 && native[cur - 1] === p) { pl.previous(); return; }
-  set({ pos: s.queue.indexOf(p) });
-  load(p, true);
+  if (s.room || !ap || !s.now) return;
+  if (s.time > 3) { void ap.seekTo(0); return; }
+  const i = s.pos > 0 ? s.pos - 1 : s.repeat === "all" ? s.queue.length - 1 : -1;
+  if (i < 0) { void ap.seekTo(0); return; }
+  set({ pos: i });
+  load(s.queue[i], true);
 }
 
 export function seek(t: number) {
-  if (s.room || !pl) return;
+  if (s.room || !ap) return;
   set({ time: t });
-  void pl.seekTo(t);
+  void ap.seekTo(t);
 }
 
 export function playNext(ids: string[]) {
@@ -228,7 +206,7 @@ export function playNext(ids: string[]) {
   const q = s.queue.filter((id, i) => i <= s.pos || !add.includes(id));
   q.splice(s.pos + 1, 0, ...add);
   set({ queue: q, upNext: s.upNext + add.length });
-  syncNext(); save();
+  save();
   say(add.length === 1 ? "Playing next" : `${add.length} songs playing next`);
 }
 
@@ -240,7 +218,7 @@ export function addToQueue(ids: string[]) {
   const at = Math.min(q.length, s.pos + 1 + s.upNext);
   q.splice(at, 0, ...add);
   set({ queue: q, upNext: s.upNext + add.length });
-  syncNext(); save();
+  save();
   say(add.length === 1 ? "Added to the queue" : `${add.length} songs added to the queue`);
 }
 
@@ -248,14 +226,14 @@ export function removeFromQueue(index: number) {
   if (index <= s.pos || index >= s.queue.length) return;
   const q = s.queue.slice(); q.splice(index, 1);
   set({ queue: q, upNext: index <= s.pos + s.upNext ? Math.max(0, s.upNext - 1) : s.upNext });
-  syncNext(); save();
+  save();
 }
 
 export function moveInQueue(from: number, to: number) {
   if (from <= s.pos || to <= s.pos || from >= s.queue.length || to >= s.queue.length) return;
   const q = s.queue.slice(); const [x] = q.splice(from, 1); q.splice(to, 0, x);
   set({ queue: q });
-  syncNext(); save();
+  save();
 }
 
 export function jumpTo(index: number) {
@@ -276,14 +254,13 @@ export function setShuffle(on: boolean) {
     const at = order.indexOf(cur);
     set({ shuffle: false, queue: at >= 0 ? order : s.queue, pos: at >= 0 ? at : s.pos, upNext: 0 });
   }
-  syncNext(); save();
+  save();
 }
 
 export function cycleRepeat() {
   const repeat: Repeat = s.repeat === "off" ? "all" : s.repeat === "all" ? "one" : "off";
   set({ repeat });
-  if (pl) pl.loop = repeat === "one" ? "single" : "none";
-  syncNext(); save();
+  save();
 }
 
 // ---- sleep timer
@@ -294,7 +271,7 @@ export function sleepIn(minutes: number | "end" | null) {
   if (minutes === "end") { set({ sleepAt: -1 }); say("Pausing at the end of this song"); return; }
   const at = Date.now() + minutes * 60000;
   set({ sleepAt: at });
-  sleepTimer = setTimeout(() => { pl?.pause(); set({ sleepAt: 0 }); }, minutes * 60000);
+  sleepTimer = setTimeout(() => { ap?.pause(); set({ sleepAt: 0 }); }, minutes * 60000);
   say(`Pausing in ${minutes} minutes`);
 }
 
@@ -351,7 +328,7 @@ export function songsChanged() {
   if (!s.room && s.now?.song) {
     const it = itemFor(s.now.key);
     if (!it) { set({ now: null }); return; }
-    if (it.song !== s.now.song) { set({ now: it }); try { pl?.updateLockScreenMetadata(meta(it)); } catch {} }
+    if (it.song !== s.now.song) { set({ now: it }); try { ap?.updateLockScreenMetadata(meta(it)); } catch {} }
   }
 }
 
@@ -360,16 +337,15 @@ export const roomHooks: { toggle?: () => void; skip?: () => void } = {};
 
 export function enterRoom() {
   if (s.room) return;
-  pl?.pause();
+  ap?.pause();
   set({ room: true, playing: false, now: null, time: 0, duration: 0 });
-  native = []; cur = -1;
-  try { pl?.clear(); } catch {}
+  loadedKey = "";
 }
 
 export function leaveRoom() {
   if (!s.room) return;
-  try { pl?.clear(); } catch {}
-  native = []; cur = -1;
+  ap?.pause();
+  loadedKey = "";
   set({ room: false, playing: false, now: null, time: 0 });
   void restore();
 }
@@ -377,13 +353,11 @@ export function leaveRoom() {
 // play a room song: the file, where everyone is in it, and whether it's playing
 export function roomPlay(item: NowItem, fileUri: string, at: number, playing: boolean) {
   const p = ensure();
-  if (native[0] !== item.key) {
+  if (loadedKey !== item.key) {
     void session();
-    p.clear();
-    native = [item.key]; cur = 0;
-    p.add({ uri: fileUri });
-    p.loop = "none";
-    set({ now: item });
+    p.replace({ uri: fileUri });
+    loadedKey = item.key;
+    set({ now: item, loaded: false });
     showOnLockScreen(item);
     void p.seekTo(at);
     if (playing) p.play();
@@ -398,7 +372,7 @@ export function roomPlay(item: NowItem, fileUri: string, at: number, playing: bo
 
 export function roomStop(item: NowItem | null) {
   if (!s.room) return;
-  if (s.playing) pl?.pause();
-  if (!item && native.length) { try { pl?.clear(); } catch {} native = []; cur = -1; }
+  if (s.playing) ap?.pause();
+  if (!item) loadedKey = "";
   if (item?.key !== s.now?.key) set({ now: item });
 }

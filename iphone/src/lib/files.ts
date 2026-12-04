@@ -31,7 +31,14 @@ export function rebase(uri: string | undefined): string | undefined {
   for (const f of [musicFolder, coversFolder]) {
     try { const file = new File(f, name); if (file.exists) return file.uri; } catch {}
   }
-  return undefined;
+  // not found: keep the old address (it's never thrown away, so a later look can still find it)
+  return uri;
+}
+
+export function fileExists(uri: string | undefined): boolean {
+  if (!uri) return false;
+  if (web || !uri.startsWith("file:")) return true;
+  try { return new File(uri).exists; } catch { return false; }
 }
 
 export function deleteFile(uri: string | undefined) {

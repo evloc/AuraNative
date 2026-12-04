@@ -3,6 +3,7 @@ import React, { useMemo, useState } from "react";
 import { Alert, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { fileExists } from "@/lib/files";
 import { artistsOf, fmtLong } from "@/lib/groups";
 import { fillAccents, pickAndImport, readTags } from "@/lib/importer";
 import { autoFind } from "@/lib/lyrics";
@@ -13,6 +14,7 @@ import { Song } from "@/lib/types";
 import { BAR_SPACE } from "@/ui/bar";
 import { Icon, IconName, Screen, SectionTitle, Tap, useAccent } from "@/ui/kit";
 import { showSheet } from "@/ui/sheet";
+import { confirmRemove } from "@/ui/songs";
 import { C, F, R } from "@/ui/theme";
 
 export default function More() {
@@ -45,6 +47,21 @@ export default function More() {
     say(`Found lyrics for ${found} of ${todo.length} songs`);
   };
 
+  // songs whose file isn't on the phone (they can't play)
+  const checkFiles = () => {
+    const all = getState().songs;
+    const missing = all.filter((s) => !fileExists(s.uri));
+    if (!missing.length) { say(`All ${all.length} songs have their files`); return; }
+    showSheet({
+      title: `${missing.length} of ${all.length} songs are missing their file`,
+      sub: missing.slice(0, 3).map((s) => s.title).join(", ") + (missing.length > 3 ? "…" : ""),
+      items: [
+        { label: "Add songs again (Files app)", icon: "add-circle-outline", onPress: () => void pickAndImport() },
+        { label: `Remove the ${missing.length} missing songs`, icon: "trash-outline", danger: true, onPress: () => confirmRemove(missing) },
+      ],
+    });
+  };
+
   const redoColors = () => {
     updateSongs(new Map(getState().songs.filter((s) => s.coverUri).map((s) => [s.id, { accent: undefined } as Partial<Song>])));
     void fillAccents();
@@ -69,6 +86,7 @@ export default function More() {
         <SectionTitle title="Your music" />
         <View style={ms.group}>
           <Item icon="add-circle-outline" label="Add songs" sub="From the Files app or iCloud Drive (pick .lrc files too for lyrics)" onPress={() => void pickAndImport()} accent={accent} />
+          <Item icon="checkmark-circle-outline" label="Check song files" sub="Finds songs whose file isn't on this phone (they can't play)" onPress={checkFiles} accent={accent} />
           <Item icon="refresh" label="Read song info again" sub="Titles, artists, albums and covers from inside the files" onPress={() => void readTags(getState().songs.map((s) => s.id), false)} accent={accent} />
           <Item icon="text-outline" label="Find lyrics for every song" sub="Looks each song up on LRCLIB" onPress={() => void lyricsForAll()} accent={accent} />
           <Item icon="color-palette-outline" label="Work out cover colors again" onPress={redoColors} accent={accent} last />
