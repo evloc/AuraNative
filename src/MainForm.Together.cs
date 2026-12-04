@@ -9,6 +9,9 @@ namespace Aura
     partial class MainForm
     {
         public IRoom Room { get; private set; }
+        public string RoomId { get; private set; } = "";
+        string joining;   // this visit to a room, for the room history
+        RoomSong heardSong; double heardFor; long heardTick = -1;
         NowView now;
         public NowView Now => now ?? (now = new NowView(this));
         public RoomAudio RoomAudio { get; private set; }
@@ -43,14 +46,45 @@ namespace Aura
             // the song you're listening to carries on in the room
             if (Player.Current != null) h.StartWith(Player.Current, Player.Position, Player.IsPlaying);
             EnterRoom(h);
-            Toast("Room started. Copy its link and send it to your friend");
+            Toast("Room started. Give your friend the room code");
         }
 
         public void JoinRoom(string link = null)
         {
-            link = link ?? Ask.ForText(this, "Join a room", "Paste the room link your friend sent you:", Clipboard.ContainsText() && Together.ParseInvite(Clipboard.GetText()) != null ? Clipboard.GetText().Trim() : "", "Join");
+            if (link == null)
+            {
+                // a code or link already copied fills itself in
+                string clip = "";
+                try { if (Clipboard.ContainsText()) { var c = Clipboard.GetText().Trim(); if (c.Length < 300 && (Together.ParseInvite(c) != null || RoomCode.Normalize(c) != null)) clip = Together.ParseInvite(c) != null ? c : RoomCode.Show(RoomCode.Normalize(c)); } } catch { }
+                link = Ask.ForText(this, "Join a room", "Type the room code your friend gave you (like K7Q M2X), or paste the room link:", clip, "Join");
+            }
             if (link == null) return;
-            if (Together.ParseInvite(link) == null) { Toast("That isn't a room link. It looks like https://some-words.trycloudflare.com/#abcd1234"); return; }
+            if (Together.ParseInvite(link) == null)
+            {
+                var code = RoomCode.Normalize(link);
+                if (code == null) { Toast("That isn't a room code. It's 6 letters and numbers, like K7Q M2X"); return; }
+                if (RoomName() == null) return;
+                // look the code up (a second or two), then join
+                Toast("Finding room " + RoomCode.Show(code) + "…");
+                joining = code;
+                Together.Run(() =>
+                {
+                    string found = null, err = null;
+                    try { found = RoomCode.Find(code); } catch (Exception e) { err = e.Message; }
+                    try
+                    {
+                        BeginInvoke((Action)(() =>
+                        {
+                            if (joining != code) return;
+                            joining = null;
+                            if (found != null) JoinRoom(found);
+                            else Toast(err != null ? "Couldn't look up the code (" + err + "). Ask your friend for the room link instead" : "No room with the code " + RoomCode.Show(code) + ". Check it with your friend (their room has to be open)");
+                        }));
+                    }
+                    catch { }
+                });
+                return;
+            }
             var name = RoomName();
             if (name == null) return;
             var g = new RoomGuest(link, name);
@@ -74,11 +108,14 @@ namespace Aura
             LeaveRoom(false);
             if (Player.IsPlaying) Player.Toggle();
             Room = r;
+            RoomId = DateTime.Now.ToString("yyyyMMddHHmmss") + "-" + Together.NewId(4);
+            heardSong = null; heardFor = 0;
             RoomAudio = new RoomAudio(r, Player);
             roomTimer = new Timer { Interval = 250 };
             roomTimer.Tick += (s, e) =>
             {
                 try { RoomAudio?.Tick(); } catch (Exception ex) { App.Log("room: " + ex.Message); }
+                try { NoteHeard(false); } catch (Exception ex) { App.Log("room history: " + ex.Message); }
                 if (Page is TogetherPage) Page.Invalidate();
                 // the room's song changed: Now Playing shows the new one
                 var rt = RoomAudio?.Track;
@@ -92,6 +129,29 @@ namespace Aura
         }
 
         Track lastRoomTrack;
+
+        // the room history: a song counts once you've heard 10 seconds of it here
+        void NoteHeard(bool leaving)
+        {
+            var r = Room;
+            if (r == null) return;
+            var st = r.State;
+            var now = st.Now;
+            long ms = Clock.Ms, dt = heardTick < 0 ? 0 : ms - heardTick;
+            heardTick = ms;
+            if (!leaving && now?.Qid == heardSong?.Qid)
+            {
+                // the time actually heard here (the timer can run late when the PC is busy)
+                if (now != null && st.Playing && !Player.IsPlaying) heardFor += Math.Min(2, dt / 1000.0);
+                return;
+            }
+            if (heardSong != null && heardFor >= 10)
+            {
+                long id = r.IsHost ? (r.TrackFor(heardSong)?.Id ?? 0) : 0;
+                RoomLog.Add(Lib, RoomId, r.IsHost, st.Host.Length > 0 ? st.Host : Prefs.TogetherName, string.Join(", ", st.People), heardSong, id > 0 ? id : 0);
+            }
+            heardSong = now; heardFor = 0;
+        }
 
         // Discord shows the room's song, and who you're with
         public void UpdateDiscord()
@@ -112,6 +172,7 @@ namespace Aura
         {
             if (forget && Prefs.TogetherLast.Length > 0) { Prefs.TogetherLast = ""; Prefs.Save(); }
             if (Room == null) return;
+            try { NoteHeard(true); } catch { }
             roomTimer?.Stop(); roomTimer?.Dispose(); roomTimer = null;
             try { RoomAudio?.Dispose(); } catch { }
             try { Room.Dispose(); } catch { }

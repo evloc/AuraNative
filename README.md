@@ -8,8 +8,8 @@
 - **Made for you** — mixes AURA makes from how you listen: a Daily Mix (your
   favorites and songs like them, new every day), Never played, High energy,
   Laid back, Deep cuts and Forgotten favorites. One version of each song.
-- **Listen together** — start a room (sidebar → Listen together) and send
-  your friend its link, or join theirs. Everyone hears the same song at the
+- **Listen together** — start a room (sidebar → Listen together) and give
+  your friend its short code (like K7Q M2X), or join theirs by typing it. Everyone hears the same song at the
   same second, from anywhere. Anyone can add songs: from the host's library
   (Add songs) or their own (right-click → Send to the room); the host's PC
   plays them and friends' AURA fetches each song as it comes up. Play, pause
@@ -17,7 +17,8 @@
   radio keeps it going with similar songs when the queue runs out. Now
   Playing, the lyrics, full screen and Discord follow the room's song, and
   Played in this room can be saved as a playlist. If AURA closes while you're
-  in a friend's room, it rejoins by itself. The link goes through
+  in a friend's room, it rejoins by itself. Past rooms keeps every room with
+  the songs that played. The code is looked up on ntfy.sh (free, no account). The link goes through
   Cloudflare's free quick tunnels (AURA downloads their helper, about 60 MB,
   the first time).
 - **Song radio** — right-click a song → Start song radio (or press R): that
@@ -115,8 +116,12 @@
   Ogg, Opus, M4A, WAV and AIFF. AURA writes a new copy, reads it back to check
   it, and only then swaps it in, so a failed save never damages a song. A song
   that's playing keeps playing.
-- **Find a cover** — searches Apple Music, Deezer, Genius (which has art for many unreleased songs) and MusicBrainz; use it for one song or
-  the whole album, or choose a picture file.
+- **Find a cover** — searches Apple Music, Deezer, YouTube (fan uploads of
+  unreleased songs; the black bars are cut off), pictures from across the web,
+  Last.fm, Genius and MusicBrainz, with a button per site to narrow it down. Use
+  it for one song or the whole album. Or press Google Images, right-click a
+  picture there → Copy image, and press Paste picture (dragging a picture or
+  file onto the window works too), or choose a picture file.
 - **Fill in blanks from file and folder names** — Music/Artist/Album (2020)/05 -
   Song.mp3 fills in the artist, album, year, number and title. Also: "03 - Juice WRLD - Robbery (v2).mp3"
   gives track 3, artist and title. Only empty boxes are filled.

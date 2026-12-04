@@ -35,6 +35,16 @@ namespace Aura
         // ---------- what's new ----------
         public static readonly (string version, string[] changes)[] Notes =
         {
+            ("0.5.8", new[]
+            {
+                "Room codes: a room gets a short code like K7Q M2X. Your friend clicks Join a room and types it, no long link needed (Copy link still works too)",
+                "Room history: Played in this room is always on the room page, and Past rooms on the Listen together page keeps every room with the songs that played (save any of them as a playlist)",
+                "Rooms answer faster when lots is going on (searching, covers, songs on their way)",
+                "A new look for every window (Edit info, Find a cover, Rename, Convert, lyrics, the tracker, and the rest): rounded boxes and buttons, a soft glow at the top, and dark title bars on Windows 11",
+                "Find a cover looks in many more places: YouTube (fan uploads of unreleased songs usually show the cover; the black bars are cut off), pictures from all over the web, Last.fm and Deezer songs, along with Apple Music, Genius and MusicBrainz",
+                "Find a cover: buttons to show only one site's covers, a Google Images button, and Paste picture. In Google, right-click a picture → Copy image, then Paste picture (or drag a picture or a file onto the window)",
+                "If a site won't give the big picture, Find a cover uses the smaller one instead of failing",
+            }),
             ("0.5.7", new[]
             {
                 "Room radio: when a room's queue runs out, it keeps going with songs like the last ones (turn it off on the room page). Songs people add always go before the radio's picks",

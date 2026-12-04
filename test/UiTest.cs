@@ -55,6 +55,7 @@ namespace Aura
             else if (script == "idle") IdleScript();
             else if (script == "tour") TourScript();
             else if (script == "together") TogetherScript();
+            else if (script == "windows") WindowsScript();
             int i = 0; DateTime started = DateTime.Now; bool begun = false;
             var t = new Timer { Interval = 150 };
             t.Tick += (s, e) =>
@@ -955,6 +956,134 @@ namespace Aura
 
         // how much processor and memory AURA uses while it sits there playing (Now Playing, full screen, a list)
         // a walk through every page with a real-sized library: how long each takes to open, and a picture of it
+        // every popup window, with the new look, and the cover finder against stand-ins for its sites
+        static void WindowsScript()
+        {
+            CoverFinderForm cf = null;
+            Image Pic(byte[] b) => Image.FromStream(new MemoryStream(b));
+            Step("scan", () => !L.Scan.Running && L.Tracks.Count > 0 && Pause(4));
+            Step("finder", () => { cf = new CoverFinderForm("Juice WRLD Night Drive", 2); floating = cf; cf.Show(F); return true; });
+            Step("finder results", () =>
+            {
+                if (cf.TestCount == 0 || !Pause(14)) return false;
+                var srcs = cf.TestHits.Select(h => h.Source).Distinct().ToList();
+                Console.WriteLine("  found: " + string.Join(", ", cf.TestHits.Select(h => h.Source + " '" + h.Title + "'")));
+                foreach (var n in new[] { "Apple Music", "Deezer", "YouTube", "Web", "Last.fm", "MusicBrainz" })
+                    Ok(srcs.Contains(n), "covers come from " + n);
+                Ok(cf.TestHits.Count(h => h.Source == "MusicBrainz") == 1, "a MusicBrainz album with no picture drops out");
+                Ok(!cf.TestHits.Any(h => h.Title.Contains("No cover")), "Last.fm's empty star picture is skipped");
+                var w = cf.TestHits.FirstOrDefault(h => h.Source == "Web");
+                Ok(w != null && w.Title == "Juice WRLD Night Drive cover art" && w.Artist == "reddit.com", "a web picture shows its name and the site it's on (" + w?.Title + " / " + w?.Artist + ")");
+                Ok(cf.TestHits.Any(h => h.Source == "YouTube" && h.Title == "Juice Wrld - Night Drive & more (prod. Nick Mira)"), "YouTube titles read right");
+                Ok(cf.TestHits.Any(h => h.Source == "Last.fm" && h.Title == "Night Drive & Chill" && h.Artist == "Juice WRLD"), "Last.fm albums read right");
+                Ok(cf.TestHits.Take(6).Select(h => h.Source).Distinct().Count() == 6, "the sources take turns at the top");
+                ShotForm(cf, "w01_cover_finder");
+                cf.TestFilter("YouTube");
+                return true;
+            });
+            Step("finder filter", () =>
+            {
+                if (!Pause(3)) return false;
+                ShotForm(cf, "w02_cover_finder_youtube");
+                cf.TestFilter(null);
+                cf.TestPick(cf.TestHits.FindIndex(h => h.Big == "yt:aB3dE5fG7hJ"));
+                return true;
+            });
+            Step("youtube cover", () =>
+            {
+                if (cf.Visible) return false;
+                using (var img = Pic(cf.Result))
+                    Ok(img.Width == 720 && img.Height == 720, "a YouTube cover comes full size with the black bars cut off (" + img.Width + "x" + img.Height + ")");
+                cf.Dispose();
+                cf = new CoverFinderForm("Juice WRLD Night Drive", 0); floating = cf; cf.Show(F); return true;
+            });
+            Step("youtube small", () =>
+            {
+                if (cf.TestCount == 0 || !Pause(6)) return false;
+                cf.TestPick(cf.TestHits.FindIndex(h => h.Big == "yt:Zx9_yW8-vU7"));
+                return true;
+            });
+            Step("youtube small done", () =>
+            {
+                if (cf.Visible) return false;
+                using (var img = Pic(cf.Result))
+                    Ok(img.Width == 480 && img.Height == 480, "when a video has no big picture the next size is used (" + img.Width + "x" + img.Height + ")");
+                cf.Dispose();
+                cf = new CoverFinderForm("Juice WRLD Night Drive", 0); floating = cf; cf.Show(F); return true;
+            });
+            Step("broken web", () =>
+            {
+                if (cf.TestCount == 0 || !Pause(6)) return false;
+                cf.TestPick(cf.TestHits.FindIndex(h => h.Big.EndsWith("broken.jpg")));
+                return true;
+            });
+            Step("broken web done", () =>
+            {
+                if (cf.Visible) return false;
+                using (var img = Pic(cf.Result))
+                    Ok(img.Width == 240, "when a site won't share the big picture, the smaller one is used (" + img.Width + ")");
+                cf.Dispose();
+                cf = new CoverFinderForm("Juice WRLD Night Drive", 0); floating = cf; cf.Show(F); return true;
+            });
+            Step("lastfm", () =>
+            {
+                if (cf.TestCount == 0 || !Pause(6)) return false;
+                cf.TestPick(cf.TestHits.FindIndex(h => h.Source == "Last.fm"));
+                return true;
+            });
+            Step("lastfm done", () =>
+            {
+                if (cf.Visible) return false;
+                using (var img = Pic(cf.Result)) Ok(img.Width == 770, "Last.fm covers come in their big size (" + img.Width + ")");
+                cf.Dispose();
+                return true;
+            });
+            // every other window, opened with a real song and photographed
+            var t0 = new Track[1];
+            Step("pick song", () =>
+            {
+                t0[0] = L.Tracks.Where(t => t.MainArtist == "Juice WRLD" && F.Lyrics.Get(t) != null).OrderByDescending(t => t.Plays).FirstOrDefault() ?? L.Tracks[0];
+                Console.WriteLine("  sample song: " + t0[0].Name);
+                return true;
+            });
+            var windows = new (string name, Func<Form> make)[]
+            {
+                ("w10_edit_info_one", () => new EditInfoForm(new List<Track> { t0[0] }, _ => null)),
+                ("w11_edit_info_many", () => new EditInfoForm(L.Tracks.Where(x => x.MainArtist == "Juice WRLD").Take(4).ToList(), _ => null)),
+                ("w12_rename", () => new RenameForm(L.Tracks.Take(5).ToList(), "{artist} - {title}")),
+                ("w13_convert", () => new ConvertForm(L.Tracks.Take(3).ToList(), 320)),
+                ("w14_tracker", () => new TrackerForm(F, null)),
+                ("w15_lyrics_edit", () => new LyricsEditForm(F, t0[0])),
+                ("w16_sync_by_hand", () => new SyncByHandForm(F, t0[0], F.Lyrics.Get(t0[0]))),
+                ("w17_transcribe", () => new TranscribeForm(F, t0[0])),
+                ("w18_lyrics_finder", () => new LyricsFinder(F, t0[0])),
+                ("w19_ask", () => (Form)typeof(Ask).GetConstructors(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)[0].Invoke(new object[] { "New playlist", "Name it:", "Late night", "Create" })),
+                ("w20_keys", () => new KeysForm()),
+                ("w21_whats_new", () => new WhatsNewForm(MainForm.Notes.Take(1).ToList())),
+            };
+            foreach (var w in windows)
+            {
+                var win = w;
+                Step("open " + win.name, () =>
+                {
+                    try { floating = win.make(); floating.StartPosition = FormStartPosition.CenterScreen; floating.Show(F); }
+                    catch (Exception e) { Ok(false, win.name + " opens (" + e.GetBaseException().Message + ")"); floating = null; }
+                    return true;
+                });
+                Step("shot " + win.name, () =>
+                {
+                    if (floating == null) return true;
+                    if (!Pause(6)) return false;
+                    ShotForm(floating, win.name);
+                    Ok(floating.Visible, win.name + " opens and draws");
+                    try { floating.Close(); floating.Dispose(); } catch { }
+                    return true;
+                });
+            }
+            Step("main shot", () => { F.Go(new Route("home")); return Pause(6); });
+            Step("main done", () => { Shot("w30_home"); return true; });
+        }
+
         static void TourScript()
         {
             var sw = new System.Diagnostics.Stopwatch();
@@ -1132,6 +1261,15 @@ namespace Aura
                 return true;
             });
             Step("room wait", () => Pause(6));
+            Step("code", () =>
+            {
+                var r = (RoomHost)F.Room;
+                if (!r.CodeReady) return false;
+                Ok(r.Code.Length == 6 && RoomCode.Find(r.Code) == r.Invite, "the room has a short code (" + RoomCode.Show(r.Code) + ") that finds its link");
+                Ok(RoomCode.Normalize("k7q-m2x") == "K7QM2X" && RoomCode.Normalize(" K7Q M2X ") == "K7QM2X" && RoomCode.Normalize("hello!") == null && RoomCode.Normalize("K0QM2X") == null, "codes can be typed any way (spaces, dashes, small letters)");
+                Ok(RoomCode.Find("ZZZZZZ") == null, "a code no room has finds nothing");
+                return true;
+            });
             Step("room radio", () =>
             {
                 var q = F.Room.State.Queue;
@@ -1303,6 +1441,19 @@ namespace Aura
                 friendAudio.Dispose(); friend.Dispose();
                 F.LeaveRoom();
                 Ok(F.Room == null && !F.Now.Room, "the room ended");
+                var past = RoomLog.Rooms(L);
+                var mine = past.FirstOrDefault();
+                Ok(mine != null && mine.Mine && mine.Songs.Count >= 1 && mine.Songs[0].TrackId == a.Id && mine.Songs[0].By == "Evan" && mine.People.Contains("Jake"), "the room is in Past rooms with the songs that played (" + mine?.Songs.Count + ": " + string.Join(" / ", mine?.Songs.Select(x => x.Title) ?? new string[0]) + ")");
+                F.Go(new Route("together"));
+                return true;
+            });
+            Step("past wait", () => Pause(8));
+            Step("past shot", () =>
+            {
+                Shot("together_past");
+                var r = RoomLog.Rooms(L).First();
+                var (pl, missing) = RoomLog.SaveAsPlaylist(L, r, "Past room test");
+                Ok(pl != null && pl.Items[0] == a.Id && missing == 0, "a past room saves as a playlist");
                 return true;
             });
             // now this AURA is the friend, in someone else's room
@@ -1310,8 +1461,18 @@ namespace Aura
             {
                 other = new RoomHost(L, "Jake", false, F.Lyrics);
                 other.Add(c.Id); other.Add(a.Id); other.Add(b.Id);
-                F.JoinRoom(other.Invite);
-                Ok(F.Room is RoomGuest, "joined a friend's room");
+                return true;
+            });
+            Step("join by code", () =>
+            {
+                if (!other.CodeReady) return false;
+                F.JoinRoom(other.Code.Substring(0, 3).ToLowerInvariant() + " " + other.Code.Substring(3));
+                return true;
+            });
+            Step("joined by code", () =>
+            {
+                if (!(F.Room is RoomGuest)) return false;
+                Ok(F.Room is RoomGuest && F.Room.Invite == other.Invite, "joined a friend's room by typing its code");
                 Ok(F.Prefs.TogetherLast == other.Invite, "AURA remembers the room, to rejoin it");
                 return true;
             });

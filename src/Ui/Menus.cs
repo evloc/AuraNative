@@ -67,6 +67,7 @@ namespace Aura
     // A small dark window that asks for one line of text (playlist names).
     sealed class Ask : Form
     {
+        protected override void OnLoad(EventArgs e) { Skin.Apply(this); base.OnLoad(e); }
         readonly TextBox box;
         Ask(string title, string prompt, string value, string ok)
         {

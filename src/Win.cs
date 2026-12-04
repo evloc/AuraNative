@@ -46,7 +46,8 @@ namespace Aura
             catch { }
         }
 
-        static int ColorToBgr(System.Drawing.Color c) => c.R | (c.G << 8) | (c.B << 16);
+        public static int ColorToBgr(System.Drawing.Color c) => c.R | (c.G << 8) | (c.B << 16);
+        public static void Dwm(IntPtr h, int attr, int value) { if (App.IsWindows) try { DwmSetWindowAttribute(h, attr, ref value, 4); } catch { } }
 
         public static void Cue(IntPtr textBox, string hint)
         {

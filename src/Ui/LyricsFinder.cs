@@ -9,6 +9,7 @@ namespace Aura
     // Search LRCLIB and Genius for a song's lyrics and pick the right ones.
     sealed class LyricsFinder : Form
     {
+        protected override void OnLoad(EventArgs e) { Skin.Apply(this); base.OnLoad(e); }
         readonly IShell shell;
         readonly Track track;
         readonly TextBox query, preview;

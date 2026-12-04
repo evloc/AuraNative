@@ -167,6 +167,10 @@ namespace Aura
             return d;
         }
 
+        // background work for rooms on a thread of its own: the shared thread pool can be slow to start
+        // work when it's busy, and a room's requests mostly wait on the network
+        public static void Run(Action a) => new Thread(() => { try { a(); } catch (Exception e) { App.Log("room: " + e.Message); } }) { IsBackground = true, Name = "room work" }.Start();
+
         public static void Clean(string dir) { try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { } }
 
         // a room song that isn't in this library, as a Track for the pages that show songs (never saved)
@@ -175,6 +179,69 @@ namespace Aura
             Id = -10 - (long)(uint)s.Qid.GetHashCode(), Path = file ?? "", Title = s.Title, Artist = s.Artist, Duration = s.Dur,
             HasArt = s.Art && file != null && File.Exists(file), Added = Library.Now,
         };
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Room codes: a short code like K7Q M2X instead of the long link. The host's AURA leaves the link
+    // under the code on ntfy.sh (a free, no-account message board, kept there 12 hours); a friend's
+    // AURA looks the code up there. Only someone with the code can find it.
+    // ---------------------------------------------------------------------------------------------
+    static class RoomCode
+    {
+        const string Abc = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";     // no 0/O, 1/I/L
+        public static string Server => (Environment.GetEnvironmentVariable("AURA_CODE_SERVER") ?? "https://ntfy.sh").TrimEnd('/');
+
+        public static string New()
+        {
+            var b = new byte[6];
+            using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create()) rng.GetBytes(b);
+            return new string(b.Select(x => Abc[x % Abc.Length]).ToArray());
+        }
+
+        // "K7Q M2X", "k7q-m2x", "K7QM2X" → "K7QM2X"; null when it isn't a code
+        public static string Normalize(string text)
+        {
+            var t = new string((text ?? "").ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
+            return t.Length == 6 && t.All(c => Abc.IndexOf(c) >= 0) ? t : null;
+        }
+
+        public static string Show(string code) => code == null || code.Length != 6 ? code : code.Substring(0, 3) + " " + code.Substring(3);
+
+        static string Topic(string code) => "aura-room-" + code.ToLowerInvariant() + "-v1";
+
+        public static bool Publish(string code, string invite)
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(Server + "/" + Topic(code));
+                req.Method = "POST"; req.UserAgent = Net.AppUA; req.Timeout = 15000;
+                req.Headers["Cache"] = "yes";
+                var data = Encoding.UTF8.GetBytes(invite);
+                req.ContentType = "text/plain"; req.ContentLength = data.Length;
+                using (var rs = req.GetRequestStream()) rs.Write(data, 0, data.Length);
+                using (var resp = (HttpWebResponse)req.GetResponse()) return (int)resp.StatusCode < 300;
+            }
+            catch (Exception e) { App.Log("room code: " + e.Message); return false; }
+        }
+
+        [DataContract] sealed class Msg { [DataMember(Name = "event")] public string Event = ""; [DataMember(Name = "message")] public string Message = ""; }
+
+        // the room link left under a code, or null (no such room, or it ended more than 12 hours ago)
+        public static string Find(string code)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(Server + "/" + Topic(code) + "/json?poll=1&since=12h");
+            req.UserAgent = Net.AppUA; req.Timeout = 15000; req.ReadWriteTimeout = 15000;
+            string body;
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) body = r.ReadToEnd();
+            string found = null;
+            foreach (var line in body.Split('\n'))
+            {
+                if (line.Trim().Length == 0) continue;
+                try { var m = Net.Json<Msg>(line); if (m?.Event == "message" && Together.ParseInvite(m.Message) != null) found = m.Message.Trim(); } catch { }
+            }
+            return found;      // the newest
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -204,6 +271,9 @@ namespace Aura
         public bool IsHost => true;
         public string Invite => tunnel?.Url is string u ? u + "/#" + Key : "";
         public string Status => tunnel?.Status ?? "";
+        public readonly string Code = RoomCode.New();
+        public volatile bool CodeReady;          // friends can join with the code
+        public volatile bool CodeFailed;         // couldn't leave it on ntfy.sh (the link still works)
 
         public RoomHost(Library lib, string myName, bool useTunnel = true, LyricsStore lyrics = null, Func<Track, double> bpm = null)
         {
@@ -215,6 +285,21 @@ namespace Aura
             loop.Start();
             tunnel = new Tunnel();
             if (useTunnel) tunnel.Start(Port); else tunnel.Url = "http://127.0.0.1:" + Port;
+            // leave the link under the room's code once it's ready, and again every few hours while the room is open
+            new Thread(() =>
+            {
+                long lastAt = -1; int fails = 0;
+                while (!closed)
+                {
+                    if (Invite.Length > 0 && (lastAt < 0 || Clock.Ms - lastAt > 3 * 3600 * 1000L))
+                    {
+                        if (RoomCode.Publish(Code, Invite)) { lastAt = Clock.Ms; CodeReady = true; CodeFailed = false; fails = 0; }
+                        else if (++fails >= 3) CodeFailed = true;
+                        if (!CodeReady) { Thread.Sleep(Math.Min(30000, 2000 * fails)); continue; }
+                    }
+                    Thread.Sleep(1000);
+                }
+            }) { IsBackground = true, Name = "room code" }.Start();
         }
 
         // ---- the room
@@ -657,7 +742,7 @@ namespace Aura
 
         void Fire(string path, string more = "")
         {
-            ThreadPool.QueueUserWorkItem(_ => { try { Get(U(path, more)); } catch (Exception e) { status = "The room didn't get that: " + e.Message; } });
+            Together.Run(() => { try { Get(U(path, more)); } catch (Exception e) { status = "The room didn't get that: " + e.Message; } });
         }
 
         public List<RoomSong> Search(string q)
@@ -693,7 +778,7 @@ namespace Aura
             if (s == null) return null;
             lock (lyr) { if (lyr.TryGetValue(s.Qid, out var l)) return l; lyr[s.Qid] = null; }
             var host = state.Host ?? "";
-            ThreadPool.QueueUserWorkItem(_ =>
+            Together.Run(() =>
             {
                 Lyrics got = null;
                 for (int attempt = 0; attempt < 3 && got == null && !closed; attempt++)
@@ -762,7 +847,7 @@ namespace Aura
 
         public void Send(Track t, Action<string> done)
         {
-            ThreadPool.QueueUserWorkItem(_ =>
+            Together.Run(() =>
             {
                 string err = null;
                 try
@@ -801,7 +886,7 @@ namespace Aura
                 if (failedAt.TryGetValue(s.Qid, out var when) && Clock.Ms - when < 3000) return null;   // try again in a moment
                 if (!fetching.Add(s.Qid)) return null;
             }
-            ThreadPool.QueueUserWorkItem(_ =>
+            Together.Run(() =>
             {
                 try
                 {
@@ -828,7 +913,7 @@ namespace Aura
                 if (art.TryGetValue(s.Qid, out var im)) return im;
                 art[s.Qid] = null;      // asked once
             }
-            ThreadPool.QueueUserWorkItem(_ =>
+            Together.Run(() =>
             {
                 try
                 {
@@ -852,7 +937,7 @@ namespace Aura
         {
             closed = true;
             lock (art) { foreach (var im in art.Values) im?.Dispose(); art.Clear(); }
-            ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(1500); Together.Clean(dir); });
+            Together.Run(() => { Thread.Sleep(1500); Together.Clean(dir); });
         }
     }
 
@@ -980,6 +1065,97 @@ namespace Aura
         {
             closed = true;
             try { if (proc != null && !proc.HasExited) proc.Kill(); } catch { }
+        }
+    }
+}
+
+namespace Aura
+{
+    // Every song heard in a room, kept in your library so past rooms can be looked back at (and saved as
+    // playlists) after the room has ended.
+    sealed class RoomHeard
+    {
+        public string Title = "", Artist = "", By = "";
+        public long TrackId;                     // the song in your library, when it's there
+        public double Ts;
+    }
+
+    sealed class PastRoom
+    {
+        public string Id = "", Host = "", People = "";
+        public bool Mine;                        // a room you hosted
+        public double Start, End;
+        public List<RoomHeard> Songs = new List<RoomHeard>();   // in the order they played
+    }
+
+    static class RoomLog
+    {
+        static bool made;
+        static void Ensure(Library lib)
+        {
+            if (made) return;
+            lib.Db.Exec("CREATE TABLE IF NOT EXISTS room_history (id INTEGER PRIMARY KEY, room TEXT, ts REAL, host TEXT, mine INTEGER, people TEXT, title TEXT, artist TEXT, by TEXT, track_id INTEGER)");
+            made = true;
+        }
+
+        // the song in your library: the room's own (host), or the same title and artist (a friend's room)
+        public static long Match(Library lib, string title, string artist)
+        {
+            string n = LyricsOnline.Norm(title), a = Library.ArtistKeyOf(artist.Length > 0 ? artist : "Unknown artist");
+            return lib.Tracks.Where(t => t.ArtistKey == a && LyricsOnline.Norm(t.Name) == n).OrderByDescending(t => t.Plays).FirstOrDefault()?.Id ?? 0;
+        }
+
+        public static void Add(Library lib, string room, bool mine, string host, string people, RoomSong s, long trackId)
+        {
+            try
+            {
+                Ensure(lib);
+                if (trackId <= 0) trackId = Match(lib, s.Title, s.Artist);
+                lib.Db.Exec("INSERT INTO room_history (room, ts, host, mine, people, title, artist, by, track_id) VALUES (?,?,?,?,?,?,?,?,?)",
+                    room, Library.Now, host ?? "", mine ? 1 : 0, people ?? "", s.Title ?? "", s.Artist ?? "", s.By ?? "", trackId);
+            }
+            catch (Exception e) { App.Log("room history: " + e.Message); }
+        }
+
+        public static List<PastRoom> Rooms(Library lib, int max = 30, string only = null)
+        {
+            var res = new List<PastRoom>();
+            try
+            {
+                Ensure(lib);
+                var rows = only != null
+                    ? lib.Db.Rows("SELECT room, ts, host, mine, people, title, artist, by, track_id FROM room_history WHERE room=? ORDER BY id", only)
+                    : lib.Db.Rows("SELECT room, ts, host, mine, people, title, artist, by, track_id FROM room_history WHERE room IN (SELECT room FROM room_history GROUP BY room ORDER BY MAX(id) DESC LIMIT ?) ORDER BY id", max);
+                var by = new Dictionary<string, PastRoom>();
+                foreach (var r in rows)
+                {
+                    var id = Conv.S(r[0]);
+                    if (!by.TryGetValue(id, out var p)) { by[id] = p = new PastRoom { Id = id, Start = Conv.D(r[1]), Host = Conv.S(r[2]), Mine = Conv.L(r[3]) != 0 }; res.Add(p); }
+                    p.End = Conv.D(r[1]); p.People = Conv.S(r[4]).Length > p.People.Length ? Conv.S(r[4]) : p.People;
+                    p.Songs.Add(new RoomHeard { Ts = Conv.D(r[1]), Title = Conv.S(r[5]), Artist = Conv.S(r[6]), By = Conv.S(r[7]), TrackId = Conv.L(r[8]) });
+                }
+            }
+            catch (Exception e) { App.Log("room history: " + e.Message); }
+            res.Reverse();      // newest room first
+            return res;
+        }
+
+        public static void Forget(Library lib, string room)
+        {
+            try { Ensure(lib); lib.Db.Exec("DELETE FROM room_history WHERE room=?", room); } catch { }
+        }
+
+        // a playlist of the songs that played (the ones in your library)
+        public static (Playlist p, int missing) SaveAsPlaylist(Library lib, PastRoom r, string name)
+        {
+            var ids = new List<long>(); int missing = 0;
+            foreach (var s in r.Songs)
+            {
+                long id = s.TrackId > 0 && lib.Get(s.TrackId) != null ? s.TrackId : Match(lib, s.Title, s.Artist);
+                if (id <= 0) { missing++; continue; }
+                if (!ids.Contains(id)) ids.Add(id);
+            }
+            return (ids.Count == 0 ? null : lib.CreatePlaylist(name, ids), missing);
         }
     }
 }

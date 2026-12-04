@@ -27,7 +27,7 @@ namespace Aura
             { b.WrapMode = WrapMode.TileFlipXY; g.FillRectangle(b, 0, 0, Width, Theme.F(320)); }
 
             Theme.Write(g, "LISTEN TOGETHER", Theme.Font(12, FontStyle.Regular, true), Theme.AccentText, new RectangleF(pad, y, w, Theme.F(20)));
-            if (room == null) { DrawLobby(g, pad, y + Theme.F(24), w); return; }
+            if (room == null) { DrawLobby(g, view, pad, y + Theme.F(24), w); return; }
 
             string title = room.IsHost ? "Your room" : (st.Host.Length > 0 ? st.Host + "'s room" : "The room");
             Theme.Write(g, title, Theme.Font(34, FontStyle.Bold), Theme.Text, new RectangleF(pad, y + Theme.F(22), w, Theme.F(50)));
@@ -37,16 +37,7 @@ namespace Aura
 
             // the buttons
             float bx = pad;
-            if (room.IsHost)
-            {
-                bool ready = room.Invite.Length > 0;
-                bx = Pill(g, "copy", bx, y, ready ? "Copy invite link" : "Making the link…", () =>
-                {
-                    if (room.Invite.Length == 0) return;
-                    try { Clipboard.SetText(room.Invite); shell.Toast("Link copied. Send it to your friend (Discord, text…)"); } catch { }
-                }, ready, ready ? "copies" : "refresh", 40).Right + Theme.F(12);
-            }
-            bx = Pill(g, "find", bx, y, "Add songs", () => RoomAddForm.Open(shell), !room.IsHost, "plus", 40).Right + Theme.F(12);
+            bx = Pill(g, "find", bx, y, "Add songs", () => RoomAddForm.Open(shell), true, "plus", 40).Right + Theme.F(12);
             bx = Pill(g, "radio", bx, y, st.RadioOn ? "Room radio: on" : "Room radio: off", () => room.SetRadio(!st.RadioOn), false, "radio", 40,
                 st.RadioOn ? "When the queue runs out, the room keeps going with songs like the last ones. Click to turn it off" : "Turn on: when the queue runs out, the room keeps going with songs like the last ones").Right + Theme.F(12);
             Pill(g, "leave", bx, y, room.IsHost ? "End the room" : "Leave", () =>
@@ -61,12 +52,39 @@ namespace Aura
             var ra = shell.RoomAudio;
             if (note.Length == 0 && ra != null && ra.Held) note = "You're playing your own music, so the room is quiet here. Pause it to hear the room again.";
             else if (note.Length == 0 && ra != null && ra.Waiting) note = "Getting the song from the room…";
-            if (room.IsHost && room.Invite.Length > 0 && note.Length == 0)
-                note = "Invite link: " + room.Invite + "  — it works until you end the room or close AURA.";
             if (note.Length > 0)
             {
                 Theme.Write(g, note, Theme.Font(13), Theme.Faint, new RectangleF(pad, y, w, Theme.F(40)), Theme.Wrap);
                 y += Theme.F(44);
+            }
+
+            // the room code, big, for the host to give out
+            if (room is RoomHost rh0)
+            {
+                var kr = new RectangleF(pad, y, w, Theme.F(92));
+                Theme.Fill(g, Theme.Alpha(Theme.Accent, 38), kr, Theme.F(14));
+                Theme.Write(g, "ROOM CODE", Theme.Font(11.5f, FontStyle.Regular, true), Theme.AccentText, new RectangleF(kr.X + Theme.F(22), kr.Y + Theme.F(14), Theme.F(200), Theme.F(18)));
+                bool ready = rh0.CodeReady, linkReady = room.Invite.Length > 0;
+                string big = ready ? RoomCode.Show(rh0.Code) : rh0.CodeFailed ? "No code" : "· · ·";
+                var cf = Theme.Font(30, FontStyle.Bold);
+                Theme.Write(g, big, cf, ready ? Theme.Text : Theme.Faint, new RectangleF(kr.X + Theme.F(22), kr.Y + Theme.F(32), Theme.F(260), Theme.F(46)));
+                float cx2 = kr.X + Theme.F(22) + Math.Max(Theme.F(170), Theme.Measure(g, big, cf) + Theme.F(24));
+                string how = ready ? "Your friend opens AURA → Listen together → Join a room, and types this code."
+                    : rh0.CodeFailed ? "Couldn't make a code (ntfy.sh didn't answer). Send your friend the room link instead: it works the same."
+                    : linkReady ? "Making the code…" : "Making the room's link…";
+                float bw2 = PillWidth(g, "Copy code", "copies") + PillWidth(g, "Copy link", "copies") + Theme.F(30);
+                Theme.Write(g, how, Theme.Font(13.5f), Theme.Sub, new RectangleF(cx2, kr.Y + Theme.F(16), kr.Right - cx2 - bw2 - Theme.F(10), kr.Height - Theme.F(32)), Theme.Wrap);
+                float px2 = kr.Right - Theme.F(20) - bw2 + Theme.F(10);
+                px2 = Pill(g, "copycode", px2, kr.Y + Theme.F(26), "Copy code", () =>
+                {
+                    try { Clipboard.SetText("Join my AURA room: " + RoomCode.Show(rh0.Code)); shell.Toast("Code copied. Send it to your friend"); } catch { }
+                }, ready, "copies", 40).Right + Theme.F(10);
+                Pill(g, "copy", px2, kr.Y + Theme.F(26), "Copy link", () =>
+                {
+                    if (room.Invite.Length == 0) return;
+                    try { Clipboard.SetText(room.Invite); shell.Toast("Link copied. Your friend can paste it in Join a room"); } catch { }
+                }, !ready && linkReady, "copies", 40, linkReady ? room.Invite : "Making the link…");
+                y += kr.Height + Theme.F(24);
             }
 
             // now playing
@@ -134,28 +152,19 @@ namespace Aura
                 Theme.Fill(g, Theme.AccentText, new RectangleF(pad, ly - Theme.F(1.5f), w, Theme.F(3)), Theme.F(1.5f));
             }
 
-            // played in this room
-            if (st.Played.Count > 0)
+            // played in this room (kept: it's also under Past rooms after the room ends)
+            y += Theme.F(30);
+            var here = History(shell.RoomId).FirstOrDefault();
+            int heard = here?.Songs.Count ?? 0;
+            Theme.Write(g, "Played in this room", Theme.Font(20, FontStyle.Bold), Theme.Text, new RectangleF(pad, y, w, Theme.F(30)));
+            if (heard > 0) Pill(g, "savepl", pad + Theme.F(250), y - Theme.F(1), "Save as playlist", () => Save(here), false, "playlist", 32, "Keep the songs that played as a playlist in your library");
+            y += Theme.F(44);
+            if (heard == 0)
             {
-                y += Theme.F(30);
-                Theme.Write(g, "Played in this room", Theme.Font(20, FontStyle.Bold), Theme.Text, new RectangleF(pad, y, w, Theme.F(30)));
-                Pill(g, "savepl", pad + Theme.F(250), y - Theme.F(1), "Save as playlist", () => SavePlayed(st), false, "playlist", 32, "Keep the songs that played as a playlist in your library");
-                y += Theme.F(44);
-                foreach (var s in st.Played.Take(50))
-                {
-                    var r = new RectangleF(pad - Theme.F(10), y, w + Theme.F(20), Theme.F(46));
-                    if (r.Bottom >= view.Top && r.Top <= view.Bottom)
-                    {
-                        var ar = new RectangleF(r.X + Theme.F(10), r.Y + Theme.F(6), Theme.F(34), Theme.F(34));
-                        var im = room.ArtFor(s);
-                        if (im != null) Theme.Image(g, im, ar, Theme.F(4)); else Theme.NoArt(g, ar, Theme.F(4), s.Qid.GetHashCode(), false, "note");
-                        float x2 = ar.Right + Theme.F(14), cw = r.Right - x2 - Theme.F(200);
-                        Theme.Write(g, s.Name + (s.Artist.Length > 0 ? "  ·  " + s.Artist : ""), Theme.Font(13.5f), Theme.Sub, new RectangleF(x2, r.Y, cw, r.Height));
-                        Theme.Write(g, "added by " + s.By, Theme.Font(12.5f), Theme.Faint, new RectangleF(r.Right - Theme.F(190), r.Y, Theme.F(180), r.Height));
-                    }
-                    y += Theme.F(46);
-                }
+                Theme.Write(g, "Songs show up here once you've heard them in the room. They're kept after the room ends too (Listen together → Past rooms).", Theme.Font(14), Theme.Sub, new RectangleF(pad, y, w, Theme.F(44)), Theme.Wrap);
+                y += Theme.F(50);
             }
+            else foreach (var s in here.Songs.AsEnumerable().Reverse().Take(100)) y = HeardRow(g, view, s, pad, w, y, true);
             ContentHeight = y + Theme.F(40);
         }
 
@@ -196,6 +205,46 @@ namespace Aura
             }
         }
 
+        float HeardRow(Graphics g, RectangleF view, RoomHeard s, float pad, float w, float y, bool showBy)
+        {
+            var r = new RectangleF(pad - Theme.F(10), y, w + Theme.F(20), Theme.F(46));
+            if (r.Bottom >= view.Top && r.Top <= view.Bottom)
+            {
+                var t = s.TrackId > 0 ? shell.Lib.Get(s.TrackId) : null;
+                var ar = new RectangleF(r.X + Theme.F(10), r.Y + Theme.F(6), Theme.F(34), Theme.F(34));
+                var im = Art.Get(t);
+                if (im != null) Theme.Image(g, im, ar, Theme.F(4)); else Theme.NoArt(g, ar, Theme.F(4), (s.Title + s.Artist).GetHashCode(), false, "note");
+                float x2 = ar.Right + Theme.F(14), cw = r.Right - x2 - Theme.F(300);
+                Theme.Write(g, s.Title + (s.Artist.Length > 0 ? "  ·  " + s.Artist : ""), Theme.Font(13.5f), t != null ? Theme.Text : Theme.Sub, new RectangleF(x2, r.Y, cw, r.Height));
+                Theme.Write(g, (showBy ? "added by " + s.By + "  ·  " : "") + DateTimeOffset.FromUnixTimeSeconds((long)s.Ts).LocalDateTime.ToString("h:mm tt"), Theme.Font(12.5f), Theme.Faint, new RectangleF(r.Right - Theme.F(290), r.Y, Theme.F(280), r.Height), Theme.Right);
+                if (t != null)
+                {
+                    var tt = t;
+                    var h = AddHit("heard:" + s.Ts + s.Title, r, null, "Right-click for the song's menu");
+                    h.Double = () => shell.Player.PlayList(new List<long> { tt.Id }, 0);
+                    h.Right = pt => shell.TrackMenu(new List<Track> { tt }, pt, new TrackContext());
+                }
+            }
+            return y + Theme.F(46);
+        }
+
+        // the room history, read again at most every 2 seconds (the page redraws often)
+        List<PastRoom> histCache; string histFor; int histAt;
+        List<PastRoom> History(string only)
+        {
+            if (histCache != null && histFor == (only ?? "*") && unchecked(Environment.TickCount - histAt) < 2000) return histCache;
+            histCache = RoomLog.Rooms(shell.Lib, 20, only); histFor = only ?? "*"; histAt = Environment.TickCount;
+            return histCache;
+        }
+
+        void Save(PastRoom r)
+        {
+            string name = (r.Mine ? "My room" : (r.Host.Length > 0 ? r.Host + "'s room" : "Room")) + " · " + DateTimeOffset.FromUnixTimeSeconds((long)r.Start).LocalDateTime.ToString("MMM d");
+            var (p, missing) = RoomLog.SaveAsPlaylist(shell.Lib, r, name);
+            if (p == null) { shell.Toast("None of those songs are in your library"); return; }
+            shell.Toast("Saved \"" + p.Name + "\": " + Theme.Count(p.Items.Count, "song") + (missing > 0 ? " (" + missing + " aren't in your library)" : ""));
+        }
+
         // the songs that played, as a playlist of your own: songs from your library as they are, and for a
         // friend's songs, the same song (title and artist) when it's in your library too
         internal void SavePlayed(RoomState st)
@@ -218,7 +267,8 @@ namespace Aura
             shell.Toast("Saved \"" + p.Name + "\": " + Theme.Count(ids.Count, "song") + (missing > 0 ? " (" + missing + " aren't in your library)" : ""));
         }
 
-        void DrawLobby(Graphics g, float pad, float y, float w)
+        string openRoom;
+        void DrawLobby(Graphics g, RectangleF view, float pad, float y, float w)
         {
             Theme.Write(g, "Listen together", Theme.Font(34, FontStyle.Bold), Theme.Text, new RectangleF(pad, y, w, Theme.F(50)));
             Theme.Write(g, "Hear the same song at the same second as a friend, wherever they are, and both add songs to the queue.", Theme.Font(15), Theme.Sub, new RectangleF(pad, y + Theme.F(54), Math.Min(w, Theme.F(760)), Theme.F(48)), Theme.Wrap);
@@ -230,18 +280,54 @@ namespace Aura
             }
             float gap = Theme.F(20), cw = Math.Min((w - gap) / 2, Theme.F(460)), ch = Theme.F(236);
             Card(g, new RectangleF(pad, y, cw, ch), "radio", "Start a room",
-                "Your friend hears what you play. AURA makes a private link for the room; send it to them. Your PC plays the songs, so keep AURA open.",
+                "Your friend hears what you play. AURA gives the room a short code (like K7Q M2X) to send them. Your PC plays the songs, so keep AURA open.",
                 "start", "Start a room", shell.StartRoom, Color.FromArgb(120, 70, 255), Color.FromArgb(40, 150, 255));
             Card(g, new RectangleF(pad + cw + gap, y, cw, ch), "together", "Join a room",
-                "Got a link from a friend? Paste it here. You'll hear their room, and you can add songs from their library or your own.",
+                "Got a room code from a friend? Type it here (or paste their link). You'll hear their room, and you can add songs from their library or your own.",
                 "join", "Join a room", () => shell.JoinRoom(), Color.FromArgb(20, 190, 150), Color.FromArgb(20, 110, 200));
             y += ch + Theme.F(26);
             string name = shell.Prefs.TogetherName.Length > 0 ? shell.Prefs.TogetherName : Environment.UserName;
             Theme.Write(g, "Your name in rooms: " + name, Theme.Font(13.5f), Theme.Sub, new RectangleF(pad, y + Theme.F(7), Theme.F(320), Theme.F(22)));
             Pill(g, "name", pad + Math.Min(Theme.F(330), Theme.Measure(g, "Your name in rooms: " + name, Theme.Font(13.5f)) + Theme.F(14)), y, "Change", shell.ChangeRoomName, false, null, 32);
             y += Theme.F(56);
-            Theme.Write(g, "The link goes through Cloudflare's free quick tunnels (AURA gets their small helper once, about 60 MB). Only people with the link can join, and it stops working when the room ends.", Theme.Font(12.5f), Theme.Faint, new RectangleF(pad, y, Math.Min(w, Theme.F(760)), Theme.F(40)), Theme.Wrap);
-            ContentHeight = y + Theme.F(60);
+            Theme.Write(g, "Rooms go through Cloudflare's free quick tunnels (AURA gets their small helper once, about 60 MB), and the code is looked up on ntfy.sh. Only people with the code or link can join, and they stop working when the room ends.", Theme.Font(12.5f), Theme.Faint, new RectangleF(pad, y, Math.Min(w, Theme.F(760)), Theme.F(40)), Theme.Wrap);
+            y += Theme.F(70);
+
+            // past rooms: what played, kept after each room ends
+            Theme.Write(g, "Past rooms", Theme.Font(20, FontStyle.Bold), Theme.Text, new RectangleF(pad, y, w, Theme.F(30)));
+            y += Theme.F(44);
+            var past = History(null);
+            if (past.Count == 0)
+            {
+                Theme.Write(g, "Rooms you've been in show up here, with every song that played.", Theme.Font(14), Theme.Sub, new RectangleF(pad, y, w, Theme.F(24)));
+                y += Theme.F(40);
+            }
+            foreach (var r in past)
+            {
+                var rr = r;
+                bool open = openRoom == r.Id;
+                var hr = new RectangleF(pad - Theme.F(10), y, w + Theme.F(20), Theme.F(60));
+                string hid = "past:" + r.Id;
+                if (HoverStarts(hid) || open) Theme.Fill(g, Theme.Surface, hr, Theme.F(10));
+                Icons.Draw(g, open ? "back" : "forward", new RectangleF(hr.X + Theme.F(14), hr.Y + Theme.F(21), Theme.F(18), Theme.F(18)), Theme.Faint);
+                var when = DateTimeOffset.FromUnixTimeSeconds((long)r.Start).LocalDateTime;
+                string title = (r.Mine ? "Your room" : (r.Host.Length > 0 ? r.Host + "'s room" : "A room")) + "  ·  " + when.ToString("ddd MMM d, h:mm tt");
+                var others = r.People.Split(new[] { ", " }, StringSplitOptions.RemoveEmptyEntries).Where(n => n != shell.Prefs.TogetherName).ToList();
+                string sub = Theme.Count(r.Songs.Count, "song") + (others.Count > 0 ? "  ·  with " + string.Join(", ", others) : "");
+                Theme.Write(g, title, Theme.Font(15, FontStyle.Bold), Theme.Text, new RectangleF(hr.X + Theme.F(44), hr.Y + Theme.F(9), hr.Width - Theme.F(320), Theme.F(24)));
+                Theme.Write(g, sub, Theme.Font(13), Theme.Sub, new RectangleF(hr.X + Theme.F(44), hr.Y + Theme.F(32), hr.Width - Theme.F(320), Theme.F(20)));
+                AddHit(hid, hr, () => { openRoom = open ? null : rr.Id; Invalidate(); }, open ? "Hide the songs" : "Show the songs");
+                float px = hr.Right - Theme.F(14) - PillWidth(g, "Save as playlist", "playlist");
+                Pill(g, hid + ":save", px, hr.Y + Theme.F(13), "Save as playlist", () => Save(rr), false, "playlist", 34);
+                IconButton(g, hid + ":x", new RectangleF(px - Theme.F(44), hr.Y + Theme.F(14), Theme.F(32), Theme.F(32)), "trash", () =>
+                {
+                    if (MessageBox.Show(shell, "Remove this room from Past rooms?", "Listen together", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+                    RoomLog.Forget(shell.Lib, rr.Id); histCache = null; Invalidate();
+                }, "Remove it from Past rooms");
+                y += Theme.F(64);
+                if (open) { foreach (var s in r.Songs) y = HeardRow(g, view, s, pad + Theme.F(30), w - Theme.F(30), y, true); y += Theme.F(10); }
+            }
+            ContentHeight = y + Theme.F(40);
         }
 
         void Card(Graphics g, RectangleF r, string icon, string title, string text, string id, string button, Action click, Color a, Color b)
@@ -329,7 +415,7 @@ namespace Aura
                 return;
             }
             View.Searching = true; View.Invalidate();
-            System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+            Together.Run(() =>
             {
                 var res = room.Search(q);
                 try { BeginInvoke((Action)(() => { if (me != ask || IsDisposed) return; View.Searching = false; if (res == null) shell.Toast("Couldn't search the room"); View.Show(res ?? new List<RoomSong>(), q.Length == 0); })); } catch { }

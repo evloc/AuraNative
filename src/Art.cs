@@ -166,6 +166,27 @@ namespace Aura
             return small;
         }
 
+        // cuts the plain dark (or light) bars around a picture, like the black frame around a cover in a
+        // YouTube video's thumbnail; a picture without bars comes back as it was
+        public static Bitmap TrimBars(Bitmap img)
+        {
+            int w = img.Width, h = img.Height;
+            Color corner = img.GetPixel(2, 2);
+            bool Plain(Color c) => Math.Abs(c.R - corner.R) + Math.Abs(c.G - corner.G) + Math.Abs(c.B - corner.B) < 40;
+            bool RowPlain(int y) { for (int x = 0; x < w; x += Math.Max(1, w / 64)) if (!Plain(img.GetPixel(x, y))) return false; return true; }
+            bool ColPlain(int x) { for (int y = 0; y < h; y += Math.Max(1, h / 64)) if (!Plain(img.GetPixel(x, y))) return false; return true; }
+            int top = 0, bottom = h - 1, left = 0, right = w - 1;
+            while (top < h / 2 && RowPlain(top)) top++;
+            while (bottom > h / 2 && RowPlain(bottom)) bottom--;
+            while (left < w / 2 && ColPlain(left)) left++;
+            while (right > w / 2 && ColPlain(right)) right--;
+            int cw = right - left + 1, ch = bottom - top + 1;
+            if (cw < w / 4 || ch < h / 4 || (cw == w && ch == h)) return new Bitmap(img);
+            var res = new Bitmap(cw, ch);
+            using (var g = Graphics.FromImage(res)) g.DrawImage(img, new Rectangle(0, 0, cw, ch), new Rectangle(left, top, cw, ch), GraphicsUnit.Pixel);
+            return res;
+        }
+
         public static Bitmap Square(Image img, int size)
         {
             var b = new Bitmap(size, size, PixelFormat.Format32bppArgb);
