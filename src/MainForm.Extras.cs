@@ -35,6 +35,11 @@ namespace Aura
         // ---------- what's new ----------
         public static readonly (string version, string[] changes)[] Notes =
         {
+            ("0.5.11", new[]
+            {
+                "The local control API (for the AURA Minecraft mod) can now change the volume, shuffle and repeat, and tells the mod what they're set to",
+                "Changes from the mod show right away on AURA's volume slider and shuffle / repeat buttons, and changes you make in AURA show in the mod",
+            }),
             ("0.5.10", new[]
             {
                 "For the AURA Minecraft mod: Settings → Minecraft / local control API. The mod can show what's playing and play, pause, skip, go back or pick a song",

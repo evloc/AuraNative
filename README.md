@@ -13,7 +13,8 @@
   Laid back, Deep cuts and Forgotten favorites. One version of each song.
 - **Minecraft / local control API** — Settings → Minecraft / local control API.
   The AURA Minecraft mod (or another program on this PC) can see what's playing
-  and play, pause, skip, go back or pick a song. It listens on 127.0.0.1 only
+  and play, pause, skip, go back or pick a song, and change the volume, shuffle
+  and repeat. It listens on 127.0.0.1 only
   (port 38917 unless you change it), is on by default, and can be turned off.
 - **Listen together** — start a room (sidebar → Listen together) and give
   your friend its short code (like K7Q M2X), or join theirs by typing it. Everyone hears the same song at the

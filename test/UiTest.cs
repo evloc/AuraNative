@@ -59,6 +59,7 @@ namespace Aura
             else if (script == "host") HostScript();
             else if (script == "api") ApiScript();
             else if (script == "api-busy") ApiBusyScript();
+            else if (script == "api-extras") ApiExtrasScript();
             int i = 0; DateTime started = DateTime.Now; bool begun = false;
             var t = new Timer { Interval = 150 };
             t.Tick += (s, e) =>
@@ -1272,6 +1273,48 @@ namespace Aura
             Step("shot wait", () => Pause(8));
             Step("shot", () => { Shot("api_settings"); Phase("done"); return true; });
             Step("end", () => Go(5));
+        }
+
+        // volume, shuffle and repeat through the API, and the window's own controls feeding back into /now
+        static void ApiExtrasScript()
+        {
+            void Phase(string name) => File.WriteAllText("/tmp/ev/api-phase", name);
+            bool Go(int n) => File.Exists("/tmp/ev/api-go-" + n);
+            bool shuffle0 = false;
+            Hit BarHit(string id) => (typeof(Canvas).GetField("hits", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(F.Bar) as List<Hit>)?.FirstOrDefault(h => h.Id == id);
+            Step("scan", () => !L.Scan.Running && L.Tracks.Count > 0 && Pause(4));
+            Step("play", () => { P.PlayList(L.Tracks.Take(8).Select(t => t.Id).ToList(), 0); return true; });
+            Step("start", () =>
+            {
+                if (!Pause(10)) return false;
+                Console.WriteLine("  before: volume " + P.Volume + ", shuffle " + P.Shuffle + ", repeat " + P.Repeat);
+                shuffle0 = P.Shuffle;
+                Shot("api_bar_before");
+                Phase("api");
+                return true;
+            });
+            Step("curl api", () => Go(1));
+            Step("after api", () =>
+            {
+                Ok(P.Volume == 25 && F.Prefs.Volume >= 0, "the player's volume is what the API set (" + P.Volume + ")");
+                Ok(P.Shuffle == !shuffle0, "shuffle flipped in the player (now " + (P.Shuffle ? "on" : "off") + ")");
+                Ok(P.Repeat == 1, "repeat is on \"all\" in the player");
+                return true;
+            });
+            Step("after api wait", () => Pause(4));
+            Step("after api shot", () => { Shot("api_bar_after"); return true; });
+            Step("window", () =>
+            {
+                // the window's own controls: the shuffle and repeat buttons, and Ctrl+Up for the volume
+                BarHit("shuffle")?.Click();
+                BarHit("repeat")?.Click();
+                P.Volume += 5; F.Bar.Invalidate();
+                Ok(P.Shuffle == shuffle0 && P.Repeat == 2 && P.Volume == 30, "the window's buttons changed them (shuffle " + (P.Shuffle ? "on" : "off") + ", repeat one, volume 30)");
+                return true;
+            });
+            Step("window wait", () => Pause(4));
+            Step("window shot", () => { Shot("api_bar_window"); Phase("ui"); return true; });
+            Step("curl ui", () => Go(2));
         }
 
         static Hit PageHit(string id)

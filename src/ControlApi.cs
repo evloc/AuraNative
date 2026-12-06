@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -25,7 +26,7 @@ namespace Aura
         readonly TcpListener listener;
         readonly System.Windows.Forms.Timer tick;
         volatile bool closed;
-        volatile string now = Now("", "", false, 0, 0);        // /now, kept up to date on the UI thread
+        volatile string now = Now("", "", false, 0, 0, 0, false, 0);   // /now, kept up to date on the UI thread
         volatile Snapshot lib;                                  // /library and the ids for /play (null: build again)
 
         sealed class Snapshot { public string Json; public Dictionary<string, long> Ids; }
@@ -87,7 +88,8 @@ namespace Aura
             {
                 var n = f.Now;
                 var t = n.Track;
-                now = t == null ? Now("", "", false, 0, 0) : Now(TitleOf(t), ArtistOf(t), n.Playing, n.Pos, n.Duration);
+                var p = f.Player;
+                now = t == null ? Now("", "", false, 0, 0, p.Volume, p.Shuffle, p.Repeat) : Now(TitleOf(t), ArtistOf(t), n.Playing, n.Pos, n.Duration, p.Volume, p.Shuffle, p.Repeat);
             }
             catch { }
         }
@@ -102,9 +104,13 @@ namespace Aura
         }
         static string ArtistOf(Track t) => t.Artist.Length > 0 ? t.Artist : Editing.FromName(t.Path).artist;
 
-        static string Now(string title, string artist, bool playing, double pos, double dur) =>
+        static string Now(string title, string artist, bool playing, double pos, double dur, int volume, bool shuffle, int repeat) =>
             "{\"title\":" + Str(title) + ",\"artist\":" + Str(artist) + ",\"playing\":" + (playing ? "true" : "false") +
-            ",\"positionMs\":" + Ms(pos) + ",\"durationMs\":" + Ms(dur) + "}";
+            ",\"positionMs\":" + Ms(pos) + ",\"durationMs\":" + Ms(dur) +
+            ",\"volume\":" + volume + ",\"shuffle\":" + (shuffle ? "true" : "false") + ",\"repeat\":" + Str(RepeatName(repeat)) + "}";
+
+        // the player's repeat (0 off, 1 all, 2 one) by name
+        static string RepeatName(int r) => r == 1 ? "all" : r == 2 ? "one" : "off";
 
         static long Ms(double s) => double.IsNaN(s) || double.IsInfinity(s) || s < 0 ? 0 : (long)Math.Round(s * 1000);
 
@@ -226,13 +232,69 @@ namespace Aura
                 Reply(ns, 200, "{\"ok\":true}");
                 return;
             }
+            // volume, shuffle and repeat: the same calls as the player bar's slider and buttons (and Ctrl+Up / Down),
+            // made on the UI thread; the answer is the new value
+            if (method == "POST" && path == "/volume")
+            {
+                var a = Args(query);
+                int? level = null, delta = null;
+                if (a.TryGetValue("level", out var lv)) { if (!int.TryParse(lv, NumberStyles.Integer, CultureInfo.InvariantCulture, out var x)) { Reply(ns, 400, "{\"error\":\"bad request\"}"); return; } level = x; }
+                else if (a.TryGetValue("delta", out var dv)) { if (!int.TryParse(dv, NumberStyles.Integer, CultureInfo.InvariantCulture, out var x)) { Reply(ns, 400, "{\"error\":\"bad request\"}"); return; } delta = x; }
+                else { Reply(ns, 400, "{\"error\":\"bad request\"}"); return; }
+                var json = OnUi(() =>
+                {
+                    var p = f.Player;
+                    long want = level ?? (long)p.Volume + delta.Value;
+                    p.Volume = (int)Math.Max(0, Math.Min(100, want));
+                    f.Bar.Invalidate();
+                    Refresh();
+                    return "{\"ok\":true,\"volume\":" + p.Volume + "}";
+                });
+                if (json == null) Reply(ns, 503, "{\"error\":\"busy\"}"); else Reply(ns, 200, json);
+                return;
+            }
+            if (method == "POST" && path == "/shuffle")
+            {
+                var json = OnUi(() =>
+                {
+                    var p = f.Player;
+                    p.SetShuffle(!p.Shuffle);
+                    Refresh();
+                    return "{\"ok\":true,\"shuffle\":" + (p.Shuffle ? "true" : "false") + "}";
+                });
+                if (json == null) Reply(ns, 503, "{\"error\":\"busy\"}"); else Reply(ns, 200, json);
+                return;
+            }
+            if (method == "POST" && path == "/repeat")
+            {
+                var json = OnUi(() =>
+                {
+                    var p = f.Player;
+                    p.CycleRepeat();
+                    Refresh();
+                    return "{\"ok\":true,\"repeat\":" + Str(RepeatName(p.Repeat)) + "}";
+                });
+                if (json == null) Reply(ns, 503, "{\"error\":\"busy\"}"); else Reply(ns, 200, json);
+                return;
+            }
             Reply(ns, 404, "{\"error\":\"not found\"}");
+        }
+
+        static Dictionary<string, string> Args(string query)
+        {
+            var a = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in query.Split('&'))
+            {
+                int e = kv.IndexOf('=');
+                if (e > 0) a[Uri.UnescapeDataString(kv.Substring(0, e))] = Uri.UnescapeDataString(kv.Substring(e + 1).Replace('+', ' ')).Trim();
+            }
+            return a;
         }
 
         static void Reply(Stream s, int code, string json)
         {
             var data = Encoding.UTF8.GetBytes(json);
-            var reason = code == 200 ? "OK" : code == 404 ? "Not Found" : "Error";
+            var reason = code == 200 ? "OK" : code == 404 ? "Not Found" : code == 400 ? "Bad Request" : "Error";
             var hdr = "HTTP/1.1 " + code + " " + reason + "\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: " + data.Length + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
             var hb = Encoding.ASCII.GetBytes(hdr);
             s.Write(hb, 0, hb.Length); s.Write(data, 0, data.Length); s.Flush();
