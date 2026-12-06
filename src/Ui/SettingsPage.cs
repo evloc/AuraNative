@@ -212,6 +212,28 @@ namespace Aura
             }
             y += h + Theme.F(20);
 
+            // ---- the local control API (for the Minecraft mod)
+            h = Theme.F(224);
+            x = Card(g, y, h, "Minecraft / local control API", "Lets the AURA Minecraft mod (or another program on this PC) see what's playing and play, pause, skip or pick a song. Only this PC can use it — it listens on 127.0.0.1, never the network.", 60);
+            float cy = y + Theme.F(124);
+            string apiStatus = mf?.ControlStatus ?? "Off";
+            Toggle(g, "capi", x, cy, cw - Theme.F(300), "Turn on the local control API", shell.Prefs.ControlApi, () =>
+            {
+                shell.Prefs.ControlApi = !shell.Prefs.ControlApi; shell.Prefs.Save(); mf?.ApplyControlApi(); Invalidate();
+            });
+            Theme.Write(g, apiStatus, Theme.Font(13, FontStyle.Regular, true), apiStatus.StartsWith("Running") ? Theme.Accent : apiStatus == "Off" ? Theme.Faint : Color.FromArgb(255, 107, 107),
+                new RectangleF(x + cw - Theme.F(290), cy, Theme.F(246), Theme.F(32)), Theme.Right);
+            cy += Theme.F(46);
+            Pill(g, "cport", x, cy, "Port: " + shell.Prefs.ControlPort, () =>
+            {
+                var t = Ask.ForText(FindForm(), "Port", "The port the control API listens on (1024 to 65535). The Minecraft mod has to use the same one. Normally " + ControlApi.DefaultPort + ".", shell.Prefs.ControlPort.ToString(), "Save", true);
+                if (t == null) return;
+                if (!int.TryParse(t.Trim(), out var port) || !ControlApi.PortOk(port)) { shell.Toast("The port has to be a number from 1024 to 65535"); return; }
+                if (port == shell.Prefs.ControlPort) return;
+                shell.Prefs.ControlPort = port; shell.Prefs.Save(); mf?.ApplyControlApi(); Invalidate();
+            }, false, "edit", 32);
+            y += h + Theme.F(20);
+
             // ---- speech (auto-sync and transcribe)
             h = Theme.F(374);
             x = Card(g, y, h, "Lyrics in time", "Right-click a song → More → \"Write lyrics in time\" to time its lyrics to the song (auto-sync), or to write them down by listening (transcribe). It uses Whisper, on this PC. Each model downloads once.", 60);

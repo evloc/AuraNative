@@ -11,6 +11,10 @@
 - **Made for you** — mixes AURA makes from how you listen: a Daily Mix (your
   favorites and songs like them, new every day), Never played, High energy,
   Laid back, Deep cuts and Forgotten favorites. One version of each song.
+- **Minecraft / local control API** — Settings → Minecraft / local control API.
+  The AURA Minecraft mod (or another program on this PC) can see what's playing
+  and play, pause, skip, go back or pick a song. It listens on 127.0.0.1 only
+  (port 38917 unless you change it), is on by default, and can be turned off.
 - **Listen together** — start a room (sidebar → Listen together) and give
   your friend its short code (like K7Q M2X), or join theirs by typing it. Everyone hears the same song at the
   same second, from anywhere. Anyone can add songs: from the host's library

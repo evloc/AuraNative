@@ -35,6 +35,11 @@ namespace Aura
         // ---------- what's new ----------
         public static readonly (string version, string[] changes)[] Notes =
         {
+            ("0.5.10", new[]
+            {
+                "For the AURA Minecraft mod: Settings → Minecraft / local control API. The mod can show what's playing and play, pause, skip, go back or pick a song",
+                "It's on by default, only this PC can reach it (127.0.0.1), and it shows whether it's running. You can turn it off or change its port (normally 38917) — no restart needed",
+            }),
             ("0.5.9", new[]
             {
                 "Favorite the song playing in a room: the heart (in the player bar, Now Playing, full screen, the room page, or press F) puts your own copy in Favorites",

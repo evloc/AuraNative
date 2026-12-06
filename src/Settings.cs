@@ -53,6 +53,8 @@ namespace Aura
         [DataMember] public string TogetherLast = "";   // the friend's room you're in (to rejoin after AURA closes)
         [DataMember] public string TogetherLastAt = "";
         [DataMember] public string SeenVersion = "";    // the last version whose "what's new" was shown
+        [DataMember] public bool ControlApi = true;     // the local control API (for the Minecraft mod), on 127.0.0.1
+        [DataMember] public int ControlPort = Aura.ControlApi.DefaultPort;
 
         // settings saved by an older AURA don't have the newer ones: start those at their defaults
         [OnDeserializing]
@@ -65,6 +67,7 @@ namespace Aura
             Listen = true; Mp3Kbps = 320; MiniX = -1; MiniY = -1; WhisperModel = "base";
             Rate = 1; DiscordApp = ""; AutoYears = true; Separate = "transcribe"; SongLanguage = "en"; LookOnlineAfterTranscribe = true;
             TogetherName = ""; TogetherLast = ""; TogetherLastAt = ""; SeenVersion = "";
+            ControlApi = true; ControlPort = Aura.ControlApi.DefaultPort;
         }
 
         public static string Dir;

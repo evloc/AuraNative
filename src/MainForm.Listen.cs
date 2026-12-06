@@ -31,6 +31,7 @@ namespace Aura
             Player.TrackChanged += UpdateDiscord;
             Player.StateChanged += UpdateDiscord;
             ApplyDiscord();
+            ApplyControlApi();
             // the lyrics index (for finding a song by a line of it) fills in slowly in the background
             Lib.StartLyricsIndex(t =>
             {

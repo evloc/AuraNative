@@ -57,6 +57,8 @@ namespace Aura
             else if (script == "together") TogetherScript();
             else if (script == "windows") WindowsScript();
             else if (script == "host") HostScript();
+            else if (script == "api") ApiScript();
+            else if (script == "api-busy") ApiBusyScript();
             int i = 0; DateTime started = DateTime.Now; bool begun = false;
             var t = new Timer { Interval = 150 };
             t.Tick += (s, e) =>
@@ -1230,6 +1232,73 @@ namespace Aura
         }
 
         // Listen together: a room on this PC, and a friend joining it over the room's web link
+        // the local control API: on by default, off and on again from Settings, another port; curl runs alongside
+        // (the test waits for /tmp/ev/api-go-N files that the curl script writes after each phase)
+        static void ApiScript()
+        {
+            void Phase(string name) => File.WriteAllText("/tmp/ev/api-phase", name);
+            bool Go(int n) => File.Exists("/tmp/ev/api-go-" + n);
+            // the Settings toggle itself, clicked through its hit area
+            void Flip() { var h = PageHit("capi"); Ok(h != null, "the toggle is on the Settings page"); h?.Click(); }
+            Step("scan", () => !L.Scan.Running && L.Tracks.Count > 0 && Pause(4));
+            Step("play", () => { P.PlayList(L.Tracks.Take(5).Select(t => t.Id).ToList(), 0); return true; });
+            Step("on by default", () =>
+            {
+                if (!Pause(10)) return false;
+                Ok(F.Prefs.ControlApi && F.Prefs.ControlPort == 38917, "the control API is on by default, port 38917");
+                Ok(F.ControlStatus == "Running on 127.0.0.1:38917", "status: " + F.ControlStatus);
+                F.Go(new Route("settings"));
+                Phase("on");
+                return true;
+            });
+            Step("curl on", () => Go(1));
+            Step("settings shot", () => { Ok(P.Current != null, "playing: " + P.Current?.Name); var sp = F.Page as SettingsPage; return true; });
+            Step("off", () => { Flip(); Ok(!F.Prefs.ControlApi && F.ControlStatus == "Off", "the toggle turns it off right away (" + F.ControlStatus + ")"); Phase("off"); return true; });
+            Step("curl off", () => Go(2));
+            Step("saved off", () => { Ok(File.ReadAllText(Path.Combine(Settings.Dir, "settings.json")).Contains("\"ControlApi\":false"), "off is saved for next time"); return true; });
+            Step("on again", () => { Flip(); Ok(F.ControlStatus == "Running on 127.0.0.1:38917", "and on again, no restart (" + F.ControlStatus + ")"); Phase("on2"); return true; });
+            Step("curl on2", () => Go(3));
+            Step("port", () =>
+            {
+                F.Prefs.ControlPort = 38918; F.Prefs.Save(); F.ApplyControlApi();
+                Ok(F.ControlStatus == "Running on 127.0.0.1:38918", "a new port moves it right away (" + F.ControlStatus + ")");
+                Ok(!ControlApi.PortOk(80) && !ControlApi.PortOk(70000) && ControlApi.PortOk(1024) && ControlApi.PortOk(65535), "ports outside 1024-65535 are refused");
+                Phase("port");
+                return true;
+            });
+            Step("curl port", () => Go(4));
+            Step("port back", () => { F.Prefs.ControlPort = 38917; F.Prefs.Save(); F.ApplyControlApi(); Phase("back"); return true; });
+            Step("scroll", () => { ScrollToHit("capi"); return true; });
+            Step("shot wait", () => Pause(8));
+            Step("shot", () => { Shot("api_settings"); Phase("done"); return true; });
+            Step("end", () => Go(5));
+        }
+
+        static Hit PageHit(string id)
+        {
+            var list = typeof(Canvas).GetField("hits", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(F.Page) as List<Hit>;
+            return list?.FirstOrDefault(h => h.Id == id);
+        }
+        static void ScrollToHit(string id)
+        {
+            if (F.Page is Canvas c && PageHit(id) is Hit h) c.ScrollTo(Math.Max(0, h.R.Y - Theme.F(260)), false);
+        }
+
+        static void ApiBusyScript()
+        {
+            Step("scan", () => !L.Scan.Running && L.Tracks.Count > 0 && Pause(4));
+            Step("busy", () =>
+            {
+                Ok(F.Prefs.ControlApi && F.ControlStatus == "Port in use", "with the port taken, AURA keeps going without it (" + F.ControlStatus + ")");
+                F.Go(new Route("settings"));
+                return true;
+            });
+            Step("busy page", () => Pause(6));
+            Step("busy scroll", () => { ScrollToHit("capi"); return true; });
+            Step("busy wait", () => Pause(8));
+            Step("busy shot", () => { Shot("api_busy"); Ok(!F.IsDisposed, "and AURA is still running"); return true; });
+        }
+
         // a room that stays open for a while, for testing the iPhone app against (not part of the normal tests)
         static void HostScript()
         {

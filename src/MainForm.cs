@@ -178,6 +178,7 @@ namespace Aura
             SaveState();
             if (App.IsWindows) for (int i = 1; i <= 4; i++) try { Win.UnregisterHotKey(Handle, i); } catch { }
             CloseMore();
+            control?.Dispose(); control = null;
             foreach (var w in watchers) w.Dispose();
             base.OnFormClosing(e);
         }
