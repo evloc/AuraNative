@@ -70,6 +70,7 @@ namespace Aura
             Player.StateChanged += () => { Bar.Invalidate(); Page?.Invalidate(); };
             Player.Tick += () => Bar.Invalidate();
             Player.QueueChanged += () => { if (Page is TrackPage tp && tp.Route.Kind == "queue") tp.Reload(); };
+            Player.TrackChanged += () => { if (Page is TrackPage tp && tp.Route.Kind == "queue") tp.Reload(); };
             Player.Problem += Toast;
             Art.Ready += id =>
             {

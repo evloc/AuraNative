@@ -35,6 +35,12 @@ namespace Aura
         // ---------- what's new ----------
         public static readonly (string version, string[] changes)[] Notes =
         {
+            ("0.5.12", new[]
+            {
+                "The local control API (for the AURA Minecraft mod) can now show the song's cover and the lyric line that's playing, jump to a spot in the song, like it, and set the sleep timer",
+                "The mod can also see and play your playlists, see what you played recently, and see or add to Up next",
+                "The Up next page now updates as soon as the song changes, whether it skipped, ended on its own, or was changed from the mod",
+            }),
             ("0.5.11", new[]
             {
                 "The local control API (for the AURA Minecraft mod) can now change the volume, shuffle and repeat, and tells the mod what they're set to",

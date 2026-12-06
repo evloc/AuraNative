@@ -60,6 +60,8 @@ namespace Aura
             else if (script == "api") ApiScript();
             else if (script == "api-busy") ApiBusyScript();
             else if (script == "api-extras") ApiExtrasScript();
+            else if (script == "api-more") ApiMoreScript();
+            else if (script == "upnext") UpNextScript();
             int i = 0; DateTime started = DateTime.Now; bool begun = false;
             var t = new Timer { Interval = 150 };
             t.Tick += (s, e) =>
@@ -967,6 +969,15 @@ namespace Aura
             Image Pic(byte[] b) => Image.FromStream(new MemoryStream(b));
             Step("scan", () => !L.Scan.Running && L.Tracks.Count > 0 && Pause(4));
             Step("finder", () => { cf = new CoverFinderForm("Juice WRLD Night Drive", 2); floating = cf; cf.Show(F); return true; });
+            var mbWait = new System.Diagnostics.Stopwatch();
+            // the picture-less MusicBrainz tile leaves once its picture comes back "not found"; wait for that (up to 15 s) instead of a fixed moment
+            Step("no-picture tile", () =>
+            {
+                if (cf.TestCount == 0) return false;
+                if (!mbWait.IsRunning) mbWait.Start();
+                if (cf.TestHits.Count(h => h.Source == "MusicBrainz") <= 1 || mbWait.Elapsed.TotalSeconds > 15) { Console.WriteLine("  no-picture tile settled after " + mbWait.Elapsed.TotalSeconds.ToString("0.0") + " s"); waitTicks = 0; return true; }
+                return false;
+            });
             Step("finder results", () =>
             {
                 if (cf.TestCount == 0 || !Pause(14)) return false;
@@ -1315,6 +1326,127 @@ namespace Aura
             Step("window wait", () => Pause(4));
             Step("window shot", () => { Shot("api_bar_window"); Phase("ui"); return true; });
             Step("curl ui", () => Go(2));
+        }
+
+        // covers, seek, likes, sleep, playlists, recent, the queue and lyrics through the API, with the window alongside
+        static void ApiMoreScript()
+        {
+            void Phase(string name) => File.WriteAllText("/tmp/ev/api-phase", name);
+            bool Go(int n) => File.Exists("/tmp/ev/api-go-" + n);
+            Hit BarHit(string id) => (typeof(Canvas).GetField("hits", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(F.Bar) as List<Hit>)?.FirstOrDefault(h => h.Id == id);
+            Track A = null, B = null, C = null, D = null, X = null, Y = null, Ly = null;
+            bool favA = false;
+            void Cover(Track t, int w, int h, Color c)
+            {
+                // a cover in AURA's own cover cache (where covers AURA found or was given are kept)
+                var dir = Path.Combine(Settings.Dir, "art"); Directory.CreateDirectory(dir);
+                using (var b = new Bitmap(w, h)) { using (var g = Graphics.FromImage(b)) { g.Clear(c); g.FillEllipse(Brushes.White, w / 4, h / 4, w / 2, h / 2); } b.Save(Path.Combine(dir, t.Id + "_" + ((long)t.Mtime).ToString("x") + ".jpg"), System.Drawing.Imaging.ImageFormat.Jpeg); }
+                Art.Forget(t.Id);
+            }
+            Step("scan", () => !L.Scan.Running && L.Tracks.Count > 0 && Pause(4));
+            Step("idle", () => { Phase(P.Current == null ? "idle" : "idle-skip"); Console.WriteLine("  at start: " + (P.Current == null ? "nothing loaded" : "loaded " + P.Current.Name)); return true; });
+            Step("curl 0", () => Go(0) || File.ReadAllText("/tmp/ev/api-phase") == "idle-skip");
+            Step("setup", () =>
+            {
+                var pool = L.Tracks.Where(t => t.Duration >= 20).Take(400).ToList();
+                // a song with timed lyrics (the app's own saved lyrics)
+                Ly = pool.FirstOrDefault(t => F.Lyrics.Get(t)?.Timed == true);
+                if (Ly == null) { Ly = pool[20]; F.Lyrics.Save(Ly, "[00:01.00]First line of the song\n[00:05.00]Second line comes in\n[00:09.00]Third line here\n[00:13.00]Fourth and last line", "test", true); Console.WriteLine("  (no timed lyrics in the stand-in songs: saved some on " + Ly.Name + ")"); }
+                var rest = pool.Where(t => t != Ly).ToList();
+                A = rest[0]; B = rest[1]; C = rest[2]; D = rest[3]; X = rest[60]; Y = rest[61];
+                Cover(A, 600, 600, Color.FromArgb(220, 60, 60)); Cover(B, 300, 150, Color.FromArgb(60, 120, 220)); Cover(C, 90, 90, Color.FromArgb(60, 180, 90));
+                foreach (var f2 in Directory.GetFiles(Path.Combine(Settings.Dir, "art"), D.Id + "_*")) File.Delete(f2);
+                Art.Forget(D.Id);
+                favA = A.Fav;
+                if (L.Playlists.Count == 0)
+                {
+                    L.CreatePlaylist("Late night", rest.Skip(20).Take(6).Select(t => t.Id));
+                    L.CreatePlaylist("Gym", rest.Skip(30).Take(9).Select(t => t.Id));
+                    Console.WriteLine("  (the stand-in library has no playlists: made \"Late night\" and \"Gym\" with AURA's own New playlist)");
+                }
+                if (P.Shuffle) P.SetShuffle(false);
+                if (P.Repeat != 0) { while (P.Repeat != 0) P.CycleRepeat(); }
+                P.SetSleep(0);
+                P.PlayList(new[] { A, B, C, D, Ly }.Concat(rest.Skip(4).Take(8)).Select(t => t.Id).ToList(), 0);
+                File.WriteAllText("/tmp/ev/api-ids", string.Join("\n", new[] { A, B, C, D, X, Y, Ly }.Select(t => ControlApi.IdOf(t) + " " + t.Name)));
+                return true;
+            });
+            Step("ready", () => { if (!Pause(10)) return false; Phase("ready"); return true; });
+            Step("curl 1", () => Go(1));
+            Step("window sees the api", () =>
+            {
+                Ok(Math.Abs(P.Position - 20) < 3, "the API's seek moved the player (" + P.Position.ToString("0.0") + " s)");
+                Ok(A.Fav == !favA, "the API's like changed the song's heart (" + A.Fav + ")");
+                Ok(P.SleepAt != DateTime.MinValue && Math.Abs((P.SleepAt - DateTime.Now).TotalMinutes - 30) < 1, "the API's sleep timer is the player's (" + P.SleepText + ")");
+                Ok(P.Queue[P.Order[P.Pos + 1]] == X.Id, "the API's queue/add put the song next in the player's Up next");
+                return true;
+            });
+            Step("shot bar", () => { Shot("api_more_bar_from_api"); F.Go(new Route("queue")); return true; });
+            Step("queue page wait", () => Pause(6));
+            Step("queue page shot", () => { Shot("api_more_queue_from_api"); return true; });
+            Step("window changes", () =>
+            {
+                // the window's own controls: the heart, the sleep menu (15 min), the scrubber (12 s), and removing a song from Up next
+                BarHit("fav")?.Click();
+                P.SetSleep(15);
+                P.Seek(12);
+                P.RemoveUpNext(0);
+                Ok(A.Fav == favA && P.Queue[P.Order[P.Pos + 1]] != X.Id, "the window changed them back");
+                Phase("window");
+                return true;
+            });
+            Step("curl 2", () => Go(2));
+            Step("queue shot 2", () => { Shot("api_more_queue_cleared"); return true; });
+            for (int w = 0; w < 6; w++) Step("curl 3 (" + w + ")", () => Go(3) || Pause(300));
+            Step("curl 3", () => Go(3));
+            Step("end", () => { Phase("done"); return true; });
+        }
+
+        // the Up next page follows the song as it changes: the window's Next button, the API's /next, and a song ending on its own
+        static void UpNextScript()
+        {
+            void Phase(string name) => File.WriteAllText("/tmp/ev/api-phase", name);
+            bool Go(int n) => File.Exists("/tmp/ev/api-go-" + n);
+            Hit BarHit(string id) => (typeof(Canvas).GetField("hits", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(F.Bar) as List<Hit>)?.FirstOrDefault(h => h.Id == id);
+            List<Track> Rows() => F.Page is TrackPage tp && tp.Route.Kind == "queue" ? typeof(TrackPage).GetField("rows", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(tp) as List<Track> : null;
+            Track Next() => P.Pos + 1 < P.Order.Count ? L.Get(P.Queue[P.Order[P.Pos + 1]]) : null;
+            Track before = null;
+            void Check(string how)
+            {
+                var r = Rows();
+                Ok(P.Current != before, how + ": the song changed (" + before?.Name + " -> " + P.Current?.Name + ")");
+                Ok(r != null && r.Count == P.Order.Count - P.Pos - 1 && r.Count > 0 && r[0] == Next() && !r.Contains(P.Current),
+                    how + ": Up next starts with " + Next()?.Name + " and no longer lists " + P.Current?.Name + " (page shows " + (r == null || r.Count == 0 ? "nothing" : r[0].Name) + ", " + r?.Count + " songs)");
+            }
+            Step("scan", () => !L.Scan.Running && L.Tracks.Count > 0 && Pause(4));
+            Step("setup", () =>
+            {
+                if (P.Shuffle) P.SetShuffle(false);
+                while (P.Repeat != 0) P.CycleRepeat();
+                P.SetSleep(0);
+                P.PlayList(L.Tracks.Where(t => t.Duration >= 20).Skip(100).Take(10).Select(t => t.Id).ToList(), 0);
+                F.Go(new Route("queue"));
+                return true;
+            });
+            Step("wait", () => Pause(8));
+            Step("start", () => { Ok(Rows()?.FirstOrDefault() == Next(), "Up next is open and starts with " + Next()?.Name); Shot("upnext_0_start"); return true; });
+
+            // 1) the window's own Next button
+            Step("click next", () => { before = P.Current; var h = BarHit("next"); Ok(h != null, "found the player bar's Next button"); h?.Click(); return true; });
+            Step("wait 1", () => Pause(4));
+            Step("check 1", () => { Check("Next button"); Shot("upnext_1_next_button"); before = P.Current; Phase("api"); return true; });
+
+            // 2) the API's /next (curl from outside)
+            Step("curl", () => Go(1));
+            Step("wait 2", () => Pause(4));
+            Step("check 2", () => { Check("API /next"); Shot("upnext_2_api_next"); return true; });
+
+            // 3) the song ending on its own: jump to 2 s before the end and let it finish
+            Step("near end", () => { before = P.Current; P.Seek(P.Duration - 2); return true; });
+            Step("ends", () => { if (P.Current != before) { waitTicks = 0; return true; } return Pause(200); });
+            Step("wait 3", () => Pause(4));
+            Step("check 3", () => { Check("song ended on its own"); Shot("upnext_3_song_ended"); return true; });
+            Step("end", () => { Phase("done"); return true; });
         }
 
         static Hit PageHit(string id)
