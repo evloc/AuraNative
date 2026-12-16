@@ -64,6 +64,8 @@ namespace Aura
             else if (script == "api-more") ApiMoreScript();
             else if (script == "upnext") UpNextScript();
             else if (script == "update13") Update13Script();
+            else if (script == "favsync") FavSyncScript();
+            else if (script == "updater") UpdaterScript();
             int i = 0; DateTime started = DateTime.Now; bool begun = false;
             var t = new Timer { Interval = 150 };
             t.Tick += (s, e) =>
@@ -1716,6 +1718,125 @@ namespace Aura
                 Ok(PageHit("eq") != null, "Settings → Sound has the Equalizer button");
                 Shot("u13_settings_sound");
                 F.Prefs.Eq = -1; Eq.Set(-1, null); F.Prefs.Save();
+                return true;
+            });
+        }
+
+        // favorites sync with the iPhone: the phone's side is iphone/test/favsync.test.ts (run together by /tmp/favsync.sh)
+        static void FavSyncScript()
+        {
+            void Phase(string name) => File.WriteAllText("/tmp/ev/fs-phase", name);
+            bool Go(int n) => File.Exists("/tmp/ev/fs-go-" + n);
+            List<Track> S = null;
+            var sw = new System.Diagnostics.Stopwatch();
+            bool Within(double sec) { if (!sw.IsRunning) sw.Restart(); if (sw.Elapsed.TotalSeconds > sec) { sw.Reset(); return true; } return false; }
+            string Favs() => string.Join(",", Enumerable.Range(0, 40).Where(i => S[i].Fav));
+            Step("scan", () => !L.Scan.Running && L.Tracks.Count > 0 && F.FavSync != null && Pause(4));
+            Step("setup", () =>
+            {
+                FavSync.Every = 1500;
+                // 40 songs with different fingerprints
+                var seen = new HashSet<string>();
+                S = L.Tracks.OrderBy(t => t.Id).Where(t => seen.Add(SyncLock.KeyOf(t))).Take(40).ToList();
+                foreach (var t in L.Tracks.Where(t => t.Fav).ToList()) L.SetFav(t, false);
+                foreach (var i in new[] { 0, 1, 30 }) L.SetFav(S[i], true);
+                File.WriteAllText("/tmp/ev/fs-songs.json", "[" + string.Join(",", S.Select(t => Together.Json(new RoomSong { Title = t.Name, Artist = t.Artist }))) + "]");
+                Ok(!F.FavSync.Paired, "not paired to start with");
+                File.WriteAllText("/tmp/ev/fs-code", F.FavSync.StartPairing());
+                Phase("code1");
+                return true;
+            });
+            // someone else's phone says hello: Don't allow
+            Step("asked 1", () => F.FavSync.Asking != null || Within(40));
+            Step("deny", () =>
+            {
+                Ok(F.FavSync.Asking == "Stranger's phone", "the PC asks about the phone that typed the code: \"" + F.FavSync.Asking + "\"");
+                F.FavSync.Answer(false);
+                Ok(!F.FavSync.Paired && F.FavSync.PairCode == null, "Don't allow: not paired, and that code is finished");
+                Phase("denied");
+                return true;
+            });
+            Step("go 2", () => Go(2));
+            Step("pair", () =>
+            {
+                F.PairPhone();
+                File.WriteAllText("/tmp/ev/fs-code", F.FavSync.PairCode);
+                Phase("code2");
+                return true;
+            });
+            Step("asked 2", () => F.FavSync.Asking != null || Within(40));
+            Step("allow", () =>
+            {
+                var pf = Application.OpenForms.OfType<PairForm>().FirstOrDefault();
+                Ok(F.FavSync.Asking == "Test iPhone" && pf != null && pf.TestStatus.Contains("Test iPhone"), "the pairing window asks: " + pf?.TestStatus.Replace("\n", " "));
+                Ok(pf != null && pf.TestCode == SyncLock.ShowCode(F.FavSync.PairCode), "it shows the code " + pf?.TestCode);
+                if (pf != null) ShotForm(pf, "fs_pair_allow");
+                pf?.TestAllow();
+                return true;
+            });
+            Step("paired", () => F.FavSync.Paired || Within(20));
+            Step("paired shot", () =>
+            {
+                if (!Pause(3)) return false;
+                var pf = Application.OpenForms.OfType<PairForm>().FirstOrDefault();
+                Ok(F.FavSync.Paired && F.FavSync.Peer == "Test iPhone", "paired with " + F.FavSync.Peer);
+                if (pf != null) { ShotForm(pf, "fs_paired"); pf.Close(); }
+                var raw = File.ReadAllText(Path.Combine(App.DataDir, "favsync.json"));
+                Ok(raw.Contains("\"Locked\":true") || raw.Contains("\"Locked\":false"), "the key is saved (" + (raw.Contains("\"Locked\":true") ? "locked to this account" : "not locked: this test PC has no DPAPI") + ")");
+                Phase("paired");
+                return true;
+            });
+            Step("favs both ways", () => Favs() == "0,1,2,3,30" || Within(40));
+            Step("unfav", () =>
+            {
+                Ok(Favs() == "0,1,2,3,30", "the PC has its own favorites plus the phone's (2 and 3): " + Favs());
+                L.SetFav(S[1], false);
+                Phase("unfav");
+                return true;
+            });
+            Step("go 5", () => Go(5));
+            Step("fav 4", () => S[4].Fav || Within(30));
+            Step("fav 4 check", () =>
+            {
+                Ok(S[4].Fav && !S[1].Fav, "the heart given on the phone (4) shows up here; 1 stays off: " + Favs());
+                Phase("fav4");
+                return true;
+            });
+            Step("go 6", () => Go(6));
+            Step("forged", () => Within(8));
+            Step("forged check", () =>
+            {
+                Ok(!S[5].Fav && !S[6].Fav && Favs() == "0,2,3,4,30", "forged and changed notes are ignored: " + Favs());
+                // a restart: the pairing is still there
+                var old = F.FavSync; old.Dispose();
+                F.FavSync = new FavSync(L, App.DataDir, "test", a => F.BeginInvoke(a));
+                Ok(F.FavSync.Paired && F.FavSync.Peer == "Test iPhone" && F.FavSync.Count == 5, "after a restart it's still paired with " + F.FavSync.Peer + " (" + F.FavSync.Count + " favorites known)");
+                F.Go(new Route("settings"));
+                return true;
+            });
+            Step("settings", () => { if (!Pause(4)) return false; ScrollToHit("fsnow"); return true; });
+            Step("settings shot", () =>
+            {
+                if (!Pause(4)) return false;
+                Ok(PageHit("fsnow") != null && PageHit("fsoff") != null, "Settings shows Sync now and Unpair");
+                Shot("fs_settings");
+                Phase("done");
+                return true;
+            });
+        }
+
+        // the update check finds the newest PC release even when the iPhone app's release is GitHub's "latest"
+        // (real data from GitHub, served by /tmp/fakegh/server.py)
+        static void UpdaterScript()
+        {
+            Step("check", () => { Updater.ReleasesUrl = "http://127.0.0.1:7904/repos/evloc/AuraNative/releases/latest"; Updater.Check(true); return true; });
+            Step("result", () =>
+            {
+                if (Updater.Checking || !Pause(2)) return false;
+                Console.WriteLine("  status: " + Updater.Status);
+                Ok(Updater.Latest == "0.5.13", "with iphone-v1.0.4 as GitHub's latest, the newest PC version found is " + Updater.Latest);
+                Ok(Updater.Url.EndsWith("/v0.5.13/AURA-Native-Setup.exe"), "and it downloads the PC installer: " + Updater.Url);
+                Ok(Updater.Available == Updater.Newer("0.5.13", App.Version), "offered only if it's newer than this one (" + App.Version + "): " + Updater.Available);
                 return true;
             });
         }

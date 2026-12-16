@@ -13,7 +13,7 @@ import { toggleFavorite, useSong, useSongs } from "@/lib/store";
 import { Cover, Icon, IconBtn, Tap, useAccent } from "@/ui/kit";
 import { LyricsView } from "@/ui/lyricsView";
 import { Scrubber } from "@/ui/scrubber";
-import { showSheet } from "@/ui/sheet";
+import { SheetHost, showSheet } from "@/ui/sheet";
 import { SleepCountdown, sleepMenu } from "@/ui/sleep";
 import { songMenu } from "@/ui/songs";
 import { C, F, alpha, mix, onColor } from "@/ui/theme";
@@ -142,6 +142,8 @@ export default function NowPlaying() {
           <IconBtn name={inRoom ? "people-outline" : "list"} size={24} color={alpha("#FFFFFF", 0.8)} onPress={queueOrRoom} />
         </View>
       </View>
+      {/* menus opened on this screen show on top of it */}
+      <SheetHost />
     </View>
   );
 }

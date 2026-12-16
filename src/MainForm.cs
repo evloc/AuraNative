@@ -180,6 +180,7 @@ namespace Aura
             if (App.IsWindows) for (int i = 1; i <= 4; i++) try { Win.UnregisterHotKey(Handle, i); } catch { }
             CloseMore();
             control?.Dispose(); control = null;
+            FavSync?.Dispose();
             foreach (var w in watchers) w.Dispose();
             base.OnFormClosing(e);
         }
@@ -740,6 +741,7 @@ namespace Aura
         public void Start()
         {
             Lib.SetUiContext(System.Threading.SynchronizationContext.Current);
+            StartFavSync();
             Player.RestoreFrom(Prefs);
             OnTrackChanged();
             if (Prefs.Folders.Count > 0) Rescan();

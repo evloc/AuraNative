@@ -6,7 +6,7 @@ import { clearUpNext, jumpTo, moveInQueue, moveToEnd, moveToNext, removeFromQueu
 import { useSongs } from "@/lib/store";
 import { Song } from "@/lib/types";
 import { Cover, Icon, Tap, useAccent } from "@/ui/kit";
-import { showSheet } from "@/ui/sheet";
+import { SheetHost, showSheet } from "@/ui/sheet";
 import { C, F } from "@/ui/theme";
 
 type Row = { kind: "head"; title: string } | { kind: "song"; song: Song; index: number; now?: boolean };
@@ -78,6 +78,8 @@ export default function Queue() {
           </Tap>
         )}
       />
+      {/* menus opened on this screen show on top of it */}
+      <SheetHost />
     </View>
   );
 }

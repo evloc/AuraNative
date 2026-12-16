@@ -236,6 +236,22 @@ namespace Aura
             }, false, "edit", 32);
             y += h + Theme.F(20);
 
+            // ---- favorites sync with the iPhone
+            h = Theme.F(196);
+            x = Card(g, y, h, "iPhone favorites sync", "Hearts you give here show up in AURA on your iPhone, and the other way round, while AURA is open on both. It's locked so only this PC and your phone can read it.", 60);
+            float fsy = y + Theme.F(124);
+            var fsync = mf?.FavSync;
+            if (fsync == null) Theme.Write(g, "Not available", Theme.Font(13), Theme.Faint, new RectangleF(x, fsy, cw, Theme.F(32)));
+            else if (fsync.Paired)
+            {
+                var sr = Pill(g, "fsnow", x, fsy, fsync.Busy ? "Syncing…" : "Sync now", () => { fsync.SyncNow(); Invalidate(); }, false, null, 32);
+                var ur = Pill(g, "fsoff", sr.Right + Theme.F(8), fsy, "Unpair", () => { mf.UnpairPhone(); Invalidate(); }, false, null, 32);
+                string st = fsync.Error ?? ("With " + (fsync.Peer.Length > 0 ? fsync.Peer : "your iPhone") + "  ·  " + Theme.Count(fsync.Count, "favorite") + "  ·  " + (fsync.LastSync > 0 ? "last synced " + SyncedAgo(fsync.LastSync) : "syncing soon"));
+                Theme.Write(g, st, Theme.Font(13), fsync.Error != null ? Color.FromArgb(255, 107, 107) : Theme.Faint, new RectangleF(ur.Right + Theme.F(16), fsy, cw - (ur.Right - x) - Theme.F(30), Theme.F(32)));
+            }
+            else Pill(g, "fspair", x, fsy, "Pair your iPhone", () => mf.PairPhone(), true, null, 32);
+            y += h + Theme.F(20);
+
             // ---- speech (auto-sync and transcribe)
             h = Theme.F(374);
             x = Card(g, y, h, "Lyrics in time", "Right-click a song → More → \"Write lyrics in time\" to time its lyrics to the song (auto-sync), or to write them down by listening (transcribe). It uses Whisper, on this PC. Each model downloads once.", 60);
@@ -376,5 +392,11 @@ namespace Aura
 
         protected override void OnBackButton() => shell.Back();
         protected override void OnForwardButton() => shell.Forward();
+    
+        static string SyncedAgo(long ms)
+        {
+            double sec = (FavSync.NowMs - ms) / 1000.0;
+            return sec < 60 ? "just now" : sec < 3600 ? (int)(sec / 60) + " min ago" : sec < 86400 ? (int)(sec / 3600) + " h ago" : Theme.Ago(ms / 1000.0).ToLowerInvariant();
+        }
     }
 }

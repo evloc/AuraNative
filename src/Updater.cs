@@ -13,6 +13,10 @@ namespace Aura
         [DataMember(Name = "tag_name")] public string Tag;
         [DataMember(Name = "html_url")] public string Page;
         [DataMember(Name = "assets")] public List<GhAsset> Assets;
+        [DataMember(Name = "prerelease")] public bool Pre;
+        [DataMember(Name = "draft")] public bool Draft;
+        // a PC release ("v0.5.14"), not the iPhone app's ("iphone-v1.0.5")
+        public bool IsPc => System.Text.RegularExpressions.Regex.IsMatch(Tag ?? "", @"^[vV]?\d+\.\d+");
     }
     [DataContract] sealed class GhAsset
     {
@@ -55,6 +59,12 @@ namespace Aura
                 try
                 {
                     var rel = Net.Json<GhRelease>(Net.Get(ReleasesUrl, 10000));
+                    // the iPhone app's release can be marked "latest" on GitHub: then look through the list for the newest PC one
+                    if (rel != null && !rel.IsPc && ReleasesUrl.EndsWith("/latest"))
+                    {
+                        var all = Net.Json<List<GhRelease>>(Net.Get(ReleasesUrl.Substring(0, ReleasesUrl.Length - "/latest".Length) + "?per_page=30", 10000));
+                        rel = all?.Where(r => r.IsPc && !r.Pre && !r.Draft).OrderByDescending(r => Version.TryParse((r.Tag ?? "").TrimStart('v', 'V'), out var v) ? v : new Version(0, 0)).FirstOrDefault() ?? rel;
+                    }
                     var asset = rel?.Assets?.FirstOrDefault(a => string.Equals(a.Name, AssetName, StringComparison.OrdinalIgnoreCase));
                     Latest = (rel?.Tag ?? "").TrimStart('v', 'V');
                     Url = asset?.Url ?? ""; Page = rel?.Page ?? "";

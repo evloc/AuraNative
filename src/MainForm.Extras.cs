@@ -35,6 +35,11 @@ namespace Aura
         // ---------- what's new ----------
         public static readonly (string version, string[] changes)[] Notes =
         {
+            ("0.5.14", new[]
+            {
+                "iPhone favorites sync: hearts you give here show up in AURA on your iPhone, and the other way round. Settings → iPhone favorites sync → Pair your iPhone, then type the code on the phone and click Allow here",
+                "It's locked so only this PC and your phone can read it (AES-256 + HMAC), and nothing on this PC opens up to the internet: the two apps leave each other locked notes",
+            }),
             ("0.5.13", new[]
             {
                 "Equalizer: 10 bands with presets (Bass boost, Vocal, Hip-hop, Late night and more), or drag the sliders to make your own. Settings → Sound, or the speed button's menu",

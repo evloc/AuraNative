@@ -62,6 +62,13 @@
   sidebar, or out to a folder.
 - **A–Z** — long song lists sorted by name get a letter bar on the right.
 - **Between songs** — a short gap, no gap, or a 3–10 second crossfade.
+- **iPhone favorites sync** — Settings → iPhone favorites sync → Pair your
+  iPhone; type the code in AURA on the phone (More → Sync favorites with your
+  PC) and click Allow. From then on a heart given on either shows up on the
+  other while AURA is open on both. The two apps leave each other notes on
+  ntfy.sh under a name only they know, locked with a key only they have
+  (AES-256 + HMAC-SHA256); nothing on the PC listens for connections. The key is
+  kept locked to your Windows account (and in the iPhone's secure storage).
 - **Equalizer** — 10 bands (31 Hz to 16 kHz) with presets (Bass boost, Bass
   reducer, Treble boost, Vocal, Hip-hop, Rock, Pop, Electronic, Acoustic, Late
   night) or your own: drag the sliders. Settings → Sound, or the speed button's

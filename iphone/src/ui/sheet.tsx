@@ -22,9 +22,23 @@ export function showSheet(s: SheetSpec) { sheet = s; emit(); }
 export function closeSheet() { sheet = null; emit(); }
 export function askText(a: AskSpec) { sheet = null; ask = a; emit(); }
 
+// Menus are drawn by a host. iOS can't show one on top of a screen that slides up over the app
+// (Now Playing, Up next) from the app underneath, so those screens have a host of their own; only
+// the newest host that's still open draws the menu.
+let hosts: number[] = [];
+let nextHost = 0;
+const getHosts = () => hosts;
+
 export function SheetHost() {
+  const [me] = useState(() => ++nextHost);
+  useEffect(() => {
+    hosts = [...hosts, me]; emit();
+    return () => { hosts = hosts.filter((h) => h !== me); emit(); };
+  }, [me]);
+  const top = useSyncExternalStore(sub, getHosts, getHosts);
   const s = useSyncExternalStore(sub, () => sheet, () => sheet);
   const a = useSyncExternalStore(sub, () => ask, () => ask);
+  if (top[top.length - 1] !== me) return null;
   return (
     <>
       <MenuSheet spec={s} />

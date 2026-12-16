@@ -10,6 +10,7 @@ import { autoFind } from "@/lib/lyrics";
 import { getPlayer, restore, songsChanged } from "@/lib/player";
 import { flushSaves, getState, load, subscribe, useReady } from "@/lib/store";
 import { SheetHost } from "@/ui/sheet";
+import { startSync } from "@/lib/favSync";
 import { C } from "@/ui/theme";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -37,6 +38,8 @@ async function start() {
     if (id && id !== last) { last = id; if (getState().settings.autoLyrics) void autoFind(id); }
   }, 1500);
   setTimeout(() => void fillAccents(), 3000);
+  // favorites sync with AURA on the PC (only once paired)
+  void startSync();
   AppState.addEventListener("change", (s) => { if (s !== "active") void flushSaves(); });
 }
 
@@ -51,7 +54,8 @@ export default function Root() {
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: "default" }}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="now-playing" options={{ presentation: "fullScreenModal", animation: "slide_from_bottom", gestureEnabled: true }} />
-          <Stack.Screen name="queue" options={{ presentation: "formSheet", sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, contentStyle: { backgroundColor: C.surface } }} />
+          {/* a plain sheet: the half-height kind came up blank over Now Playing */}
+          <Stack.Screen name="queue" options={{ presentation: "modal", contentStyle: { backgroundColor: C.surface } }} />
           <Stack.Screen name="covers" options={{ presentation: "modal" }} />
           <Stack.Screen name="lyrics/[id]" options={{ presentation: "modal" }} />
           <Stack.Screen name="room-add" options={{ presentation: "modal" }} />

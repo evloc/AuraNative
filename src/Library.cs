@@ -448,11 +448,16 @@ CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)";
         (Track track, string key, int at, List<Track> tracks, List<Track> list) lastVersions;
 
         // ---------- favorites, plays ----------
+        // a heart changed (favorites sync with the iPhone listens)
+        public event Action<Track, bool> FavChanged;
+
         public void SetFav(Track t, bool on)
         {
+            bool was = t.Fav;
             t.Fav = on;
             if (on) Db.Exec("INSERT OR REPLACE INTO favorites (track_id,added) VALUES (?,?)", t.Id, Now);
             else Db.Exec("DELETE FROM favorites WHERE track_id=?", t.Id);
+            if (was != on) FavChanged?.Invoke(t, on);
             RaiseChanged();
         }
 
