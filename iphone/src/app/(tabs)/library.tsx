@@ -6,7 +6,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Group, albumsOf, artistsOf, erasOf, search } from "@/lib/groups";
 import { pickAndImport } from "@/lib/importer";
 import { playList } from "@/lib/player";
-import { newPlaylist, setSettings, usePlaylists, useSettings, useSongs } from "@/lib/store";
+import { SMART, smartSongs } from "@/lib/smart";
+import { newPlaylist, setSettings, useHistory, usePlaylists, useSettings, useSongs } from "@/lib/store";
 import { Settings, Song } from "@/lib/types";
 import { BAR_SPACE } from "@/ui/bar";
 import { Card } from "@/ui/cards";
@@ -185,6 +186,7 @@ function Groups({ kind, header, songs }: { kind: "Artists" | "Albums" | "Eras"; 
 function Playlists({ header }: { header: React.ReactElement }) {
   const pls = usePlaylists();
   const songs = useSongs();
+  const history = useHistory();
   const byId = useMemo(() => new Map(songs.map((s) => [s.id, s])), [songs]);
   const accent = useAccent();
   return (
@@ -198,6 +200,21 @@ function Playlists({ header }: { header: React.ReactElement }) {
             <View style={[ls.newPl, { backgroundColor: alpha(accent, 0.16) }]}><Icon name="add" size={28} color={accent} /></View>
             <Text style={[F.body, { color: C.text, fontSize: 16, fontWeight: "700", marginLeft: 14 }]}>New playlist</Text>
           </Tap>
+          <Text style={[F.tiny, { color: C.faint, paddingHorizontal: 20, marginTop: 14, marginBottom: 4 }]}>SMART PLAYLISTS</Text>
+          {SMART.map((m) => {
+            const n = smartSongs(m.key, songs, history).length;
+            return (
+              <Tap key={m.key} onPress={() => router.push({ pathname: "/smart/[key]", params: { key: m.key } })} scale={0.985} style={ls.artist}>
+                <View style={[ls.newPl, { backgroundColor: alpha(accent, 0.12) }]}><Icon name={m.icon} size={24} color={accent} /></View>
+                <View style={{ flex: 1, marginLeft: 14 }}>
+                  <Text style={[F.body, { color: C.text, fontSize: 16, fontWeight: "700" }]} numberOfLines={1}>{m.name}</Text>
+                  <Text style={[F.small, { color: C.sub, marginTop: 2 }]}>{n} song{n === 1 ? "" : "s"}</Text>
+                </View>
+                <Icon name="chevron-forward" size={18} color={C.faint} />
+              </Tap>
+            );
+          })}
+          {pls.length ? <Text style={[F.tiny, { color: C.faint, paddingHorizontal: 20, marginTop: 14, marginBottom: 4 }]}>YOUR PLAYLISTS</Text> : null}
         </>
       }
       renderItem={({ item }) => {

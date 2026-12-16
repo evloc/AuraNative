@@ -31,7 +31,7 @@ async function squareJpeg(src: string, name: string, cropTo?: { w: number; h: nu
   ensure(coversFolder);
   const dest = new File(coversFolder, name);
   if (dest.exists) dest.delete();
-  new File(saved.uri).move(dest);
+  await new File(saved.uri).move(dest);
   return dest.uri;
 }
 

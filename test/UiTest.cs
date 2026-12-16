@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace Aura
@@ -62,6 +63,7 @@ namespace Aura
             else if (script == "api-extras") ApiExtrasScript();
             else if (script == "api-more") ApiMoreScript();
             else if (script == "upnext") UpNextScript();
+            else if (script == "update13") Update13Script();
             int i = 0; DateTime started = DateTime.Now; bool begun = false;
             var t = new Timer { Interval = 150 };
             t.Tick += (s, e) =>
@@ -1447,6 +1449,275 @@ namespace Aura
             Step("wait 3", () => Pause(4));
             Step("check 3", () => { Check("song ended on its own"); Shot("upnext_3_song_ended"); return true; });
             Step("end", () => { Phase("done"); return true; });
+        }
+
+        // 0.5.13: smart playlists you make, the two new built-in ones, and the equalizer
+        static void Update13Script()
+        {
+            double now = Library.Now;
+            var cmp = StringComparison.OrdinalIgnoreCase;
+            string Ids(IEnumerable<Track> x) => string.Join(",", x.Select(t => t.Id));
+            string Set_(IEnumerable<Track> x) => string.Join(",", x.Select(t => t.Id).OrderBy(i => i));
+            List<Track> Rows() => F.Page is TrackPage tp ? typeof(TrackPage).GetField("rows", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(tp) as List<Track> : null;
+            Hit SideHit(string id) => (typeof(Canvas).GetField("hits", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(F.Side) as List<Hit>)?.FirstOrDefault(h => h.Id == id);
+            SmartList L1 = null, L2 = null;
+            Step("scan", () => !L.Scan.Running && L.Tracks.Count > 0 && Pause(4));
+            Step("some favorites and stars", () =>
+            {
+                var T = L.Tracks.OrderBy(t => t.Id).ToList();
+                foreach (var t in T.Where((t, i) => i % 9 == 0).Take(12)) L.SetFav(t, true);
+                L.SetRating(T.Where((t, i) => i % 7 == 1).Take(10), 5);
+                L.SetRating(T.Where((t, i) => i % 7 == 2).Take(10), 3);
+                Console.WriteLine("  library: " + T.Count + " songs, " + T.Count(t => t.Plays > 0) + " played, " + T.Count(t => t.Fav) + " favorites, " + T.Count(t => t.Rating > 0) + " rated");
+                return true;
+            });
+            Step("smart rules", () =>
+            {
+                var T = L.Tracks;
+                var a = new SmartList { Rules = { new SmartRule { Field = "artist", Op = "contains", Value = "juice" }, new SmartRule { Field = "plays", Op = "gt", Value = "2" } } };
+                var ea = T.Where(t => (t.Artist + "\n" + t.AlbumArtist).IndexOf("juice", cmp) >= 0 && t.Plays > 2);
+                var ra = Smart.Run(a, T, now);
+                Ok(ra.Count > 0 && Set_(ra) == Set_(ea), "Artist contains juice AND Plays more than 2: " + ra.Count + " songs (expected " + ea.Count() + ")");
+                Ok(Ids(ra) == Ids(ra.OrderByDescending(t => t.Added).ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase)), "sorted by Recently added by default");
+                var b = new SmartList { Any = true, Rules = { new SmartRule { Field = "fav", Op = "yes" }, new SmartRule { Field = "rating", Op = "gt", Value = "3" } } };
+                var eb = T.Where(t => t.Fav || t.Rating > 3);
+                var rb = Smart.Run(b, T, now);
+                Ok(rb.Count > 0 && Set_(rb) == Set_(eb), "Favorite OR more than 3 stars (any): " + rb.Count + " (expected " + eb.Count() + ")");
+                var c = new SmartList { Rules = { new SmartRule { Field = "played", Op = "never" } } };
+                Ok(Set_(Smart.Run(c, T, now)) == Set_(T.Where(t => t.LastPlayed <= 0)), "Last played: never — " + T.Count(t => t.LastPlayed <= 0));
+                var d = new SmartList { Rules = { new SmartRule { Field = "title", Op = "starts", Value = "l" } } };
+                Ok(Set_(Smart.Run(d, T, now)) == Set_(T.Where(t => t.Name.StartsWith("l", cmp))), "Title starts with L — " + T.Count(t => t.Name.StartsWith("l", cmp)));
+                var e = new SmartList { Rules = { new SmartRule { Field = "album", Op = "empty" } } };
+                Ok(Set_(Smart.Run(e, T, now)) == Set_(T.Where(t => t.Album.Trim().Length == 0)), "Album is empty — " + T.Count(t => t.Album.Trim().Length == 0));
+                var f = new SmartList { Rules = { new SmartRule { Field = "added", Op = "within", Value = "36500" } } };
+                Ok(Smart.Run(f, T, now).Count == T.Count(t => t.Added > 0), "Added in the last 100 years = every song with an added date");
+                var g2 = new SmartList { Rules = { new SmartRule { Field = "added", Op = "older", Value = "36500" } } };
+                Ok(Smart.Run(g2, T, now).Count == T.Count(t => t.Added <= 0), "…and Added not in the last 100 years = none of them");
+                var h = new SmartList { Sort = "plays", Limit = 10 };
+                var rh = Smart.Run(h, T, now);
+                Ok(rh.Count == Math.Min(10, T.Count) && Ids(rh) == Ids(T.OrderByDescending(t => t.Plays).ThenByDescending(t => t.LastPlayed).Take(10)), "no rules + Most played + at most 10 = the top 10: " + string.Join(" ", rh.Select(t => t.Plays)));
+                var i = new SmartList { Rules = { new SmartRule { Field = "artist", Op = "contains", Value = "" } } };
+                Ok(Smart.Run(i, T, now).Count == T.Count, "a rule with nothing typed in is left out (every song)");
+                var j = new SmartList { Rules = { new SmartRule { Field = "artist", Op = "isnot", Value = "Juice WRLD" }, new SmartRule { Field = "length", Op = "lt", Value = "100" } } };
+                Ok(Set_(Smart.Run(j, T, now)) == Set_(T.Where(t => !(new[] { t.Artist, t.AlbumArtist }).Any(x => string.Equals((x ?? "").Trim(), "Juice WRLD", StringComparison.CurrentCultureIgnoreCase)) && t.Duration / 60 < 100)), "Artist is not Juice WRLD AND shorter than 100 minutes");
+                Ok(Smart.Describe(a) == "Artist contains juice and Plays is more than 2", "described as: " + Smart.Describe(a));
+                Ok(Smart.Describe(b) == "Favorite: yes or Stars is more than 3", "described as: " + Smart.Describe(b));
+                Ok(Smart.Describe(c) == "Last played: never" && Smart.Describe(f) == "Added in the last 36500 days", "described as: " + Smart.Describe(c) + " / " + Smart.Describe(f));
+                return true;
+            });
+            Step("built-in lists", () => { F.Go(new Route("smart", "never")); return true; });
+            Step("never page", () =>
+            {
+                if (!Pause(3)) return false;
+                var r = Rows();
+                Ok(r != null && Set_(r) == Set_(L.Tracks.Where(t => t.Plays == 0 && t.LastPlayed <= 0)), "Never played page: " + r?.Count + " songs, none of them played");
+                Shot("u13_never_played");
+                F.Go(new Route("smart", "forgotten"));
+                return true;
+            });
+            Step("forgotten page", () =>
+            {
+                if (!Pause(3)) return false;
+                var r = Rows();
+                Ok(r != null && Set_(r) == Set_(L.Tracks.Where(t => t.Fav && (t.LastPlayed <= 0 || now - t.LastPlayed > 30 * 86400))), "Forgotten favorites page: " + r?.Count + " favorites not played in a month");
+                Shot("u13_forgotten");
+                return true;
+            });
+            Step("make two lists", () =>
+            {
+                L1 = new SmartList { Id = 1, Name = "Juice heavy rotation", Sort = "plays", Rules = { new SmartRule { Field = "artist", Op = "contains", Value = "juice" }, new SmartRule { Field = "plays", Op = "gt", Value = "2" } } };
+                L2 = new SmartList { Id = 2, Name = "Loved or 5 stars", Any = true, Rules = { new SmartRule { Field = "fav", Op = "yes" }, new SmartRule { Field = "rating", Op = "eq", Value = "5" } } };
+                F.Prefs.SmartLists.Clear(); F.Prefs.SmartLists.Add(L1); F.Prefs.SmartLists.Add(L2); F.Prefs.Save();
+                F.Side.Invalidate(); F.Side.Refresh();
+                return true;
+            });
+            Step("sidebar", () =>
+            {
+                if (!Pause(2)) return false;
+                var h = SideHit("sm:c1");
+                Ok(h != null && SideHit("sm:c2") != null, "both lists are in the sidebar under the built-in ones");
+                h?.Click();
+                return true;
+            });
+            Step("custom page", () =>
+            {
+                if (!Pause(3)) return false;
+                var r = Rows();
+                var want = Smart.Run(L1, L.Tracks, now);
+                Ok(F.Current?.Kind == "smart" && F.Current.Key == "c1", "clicking it opens its page");
+                Ok(r != null && r.Count > 0 && Ids(r) == Ids(want), "the page shows its " + r?.Count + " songs, most played first");
+                Shot("u13_custom_page");
+                // a song gets played 50 more times: the list updates by itself
+                var odd = L.Tracks.Where(t => t.Artist.IndexOf("juice", cmp) >= 0 && t.Plays <= 2).FirstOrDefault();
+                if (odd != null) { for (int k = 0; k < 3; k++) L.RecordPlay(odd); (F.Page as TrackPage)?.Reload(); }
+                var r2 = Rows();
+                Ok(odd == null || (r2 != null && r2.Contains(odd)), "after 3 more plays, \"" + odd?.Name + "\" joins it by itself");
+                return true;
+            });
+            Step("freeze", () =>
+            {
+                int before = L.Playlists.Count;
+                F.FreezeSmartList(L2);
+                var p = L.Playlists.LastOrDefault();
+                Ok(L.Playlists.Count == before + 1 && p != null && string.Join(",", p.Items) == Ids(Smart.Run(L2, L.Tracks, now)), "Save as a normal playlist: \"" + p?.Name + "\" with " + p?.Items.Count + " songs");
+                return true;
+            });
+            Step("settings survive", () =>
+            {
+                var re = Settings.Load();
+                var a = re.SmartLists.FirstOrDefault(x => x.Id == 1);
+                Ok(re.SmartLists.Count == 2 && a != null && a.Name == L1.Name && a.Sort == "plays" && a.Rules.Count == 2 && a.Rules[1].Field == "plays" && a.Rules[1].Value == "2" && re.SmartLists[1].Any,
+                    "the smart playlists are saved and read back after a restart");
+                return true;
+            });
+            SmartForm sf = null;
+            Step("form", () =>
+            {
+                sf = new SmartForm(F, null); floating = sf; sf.Show(F);
+                // Artist contains juice, Plays is more than 2
+                sf.TestSet("From the window", false, (0, 0, "juice"), (6, 0, "2"));
+                return true;
+            });
+            Step("form count", () =>
+            {
+                if (!Pause(4)) return false;
+                int n = Smart.Run(new SmartList { Rules = { new SmartRule { Field = "artist", Op = "contains", Value = "juice" }, new SmartRule { Field = "plays", Op = "gt", Value = "2" } } }, L.Tracks, now).Count;
+                Ok(sf.TestCount.StartsWith(Theme.Count(n, "song")), "the window says how many match while you type: \"" + sf.TestCount + "\"");
+                ShotForm(sf, "u13_smart_form");
+                sf.TestSave();
+                var res = sf.Result;
+                Ok(res != null && res.Name == "From the window" && res.Rules.Count == 2 && res.Rules[0].Field == "artist" && res.Rules[0].Value == "juice" && res.Rules[1].Field == "plays" && res.Rules[1].Op == "gt", "Save hands back what was filled in");
+                return true;
+            });
+
+            // ---- equalizer
+            Step("eq math", () =>
+            {
+                const int rate = 44100;
+                double Gain(int preset, double hz)
+                {
+                    Eq.Set(preset, null);
+                    var dsp = new EqDsp(); dsp.Format(rate, 2);
+                    int n = rate * 2;
+                    var s = new float[n * 2];
+                    for (int k = 0; k < n; k++) s[2 * k] = s[2 * k + 1] = (float)(0.1 * Math.Sin(2 * Math.PI * hz * k / rate));
+                    var copy = (float[])s.Clone();
+                    for (int at = 0; at < s.Length; at += 1024) { int len = Math.Min(1024, s.Length - at); var part = new float[len]; Array.Copy(s, at, part, 0, len); dsp.Process(part, len); Array.Copy(part, 0, s, at, len); }
+                    double ri = 0, ro = 0;
+                    for (int k = n; k < 2 * n; k++) { ri += copy[k] * copy[k]; ro += s[k] * s[k]; }
+                    return 10 * Math.Log10(ro / ri);
+                }
+                double Expect(int preset, double hz)
+                {
+                    var g = Eq.Presets[preset].gains;
+                    double db = 20 * Math.Log10(Eq.Preamp(g));
+                    for (int b = 0; b < 10; b++) db += Eq.Filter(b, g[b], rate).ResponseDb(hz, rate);
+                    return db;
+                }
+                foreach (var (p, hz) in new[] { (1, 50.0), (1, 1000.0), (3, 10000.0), (4, 1500.0), (2, 60.0), (10, 12000.0) })
+                {
+                    double got = Gain(p, hz), want = Expect(p, hz);
+                    Ok(Math.Abs(got - want) < 0.3, Eq.Presets[p].name + " at " + hz + " Hz: " + got.ToString("+0.0;-0.0") + " dB (the filters say " + want.ToString("+0.0;-0.0") + ")");
+                }
+                Ok(Gain(1, 50) > Gain(1, 2000) + 4, "Bass boost: the bass is louder than the mids");
+                Ok(Gain(3, 12000) > Gain(3, 200) + 4, "Treble boost: the highs are louder than the lows");
+                // flat and off change nothing at all
+                foreach (var p in new[] { 0, -1 })
+                {
+                    Eq.Set(p, null);
+                    var dsp = new EqDsp(); dsp.Format(rate, 2);
+                    var s = Enumerable.Range(0, 4096).Select(k => (float)Math.Sin(k * 0.05) * 0.9f).ToArray(); var c = (float[])s.Clone();
+                    dsp.Process(s, s.Length);
+                    Ok(s.SequenceEqual(c), (p == 0 ? "Flat" : "Off") + ": the sound is left exactly as it was");
+                }
+                // a full-volume bass line with Bass boost doesn't go past full scale
+                Eq.Set(1, null);
+                var d2 = new EqDsp(); d2.Format(rate, 1);
+                var loud = Enumerable.Range(0, rate).Select(k => (float)Math.Sin(2 * Math.PI * 45 * k / rate)).ToArray();
+                d2.Process(loud, loud.Length);
+                Ok(loud.Max(x => Math.Abs(x)) <= 1.0f, "a full-volume bass line with Bass boost stays under full scale (peak " + loud.Max(x => Math.Abs(x)).ToString("0.000") + ")");
+                Eq.Set(-1, null);
+                return true;
+            });
+            Step("eq formats", () =>
+            {
+                var core = new EqCore();
+                var fl = new EqCore.Fmt { Float = true, Bits = 32, Channels = 2, Rate = 48000 };
+                var pcm = new EqCore.Fmt { Float = false, Bits = 16, Channels = 2, Rate = 44100 };
+                var bad = new EqCore.Fmt { Float = false, Bits = 24, Channels = 2, Rate = 44100 };
+                Ok(core.CanTakeIn(fl) && core.CanTakeIn(pcm) && !core.CanTakeIn(bad), "takes 32-bit float and 16-bit sound, not 24-bit");
+                core.SetIn(fl);
+                Ok(core.CanGiveOut(fl) && !core.CanGiveOut(pcm), "gives back exactly what it takes");
+                core.SetIn(pcm); core.SetOut(pcm);
+                var shorts = Enumerable.Range(0, 2000).Select(k => (short)(Math.Sin(2 * Math.PI * 60 * k / 88200.0) * 30000)).ToArray();
+                var mem = Marshal.AllocHGlobal(shorts.Length * 2);
+                try
+                {
+                    Eq.Set(0, null);
+                    Marshal.Copy(shorts, 0, mem, shorts.Length); core.Process(mem, shorts.Length * 2);
+                    var back = new short[shorts.Length]; Marshal.Copy(mem, back, 0, back.Length);
+                    Ok(back.SequenceEqual(shorts), "16-bit sound with Flat comes back the same");
+                    Eq.Set(1, null);
+                    Marshal.Copy(shorts, 0, mem, shorts.Length); core.Process(mem, shorts.Length * 2);
+                    Marshal.Copy(mem, back, 0, back.Length);
+                    Ok(!back.SequenceEqual(shorts), "16-bit sound with Bass boost is changed (and stays in range)");
+                }
+                finally { Marshal.FreeHGlobal(mem); Eq.Set(-1, null); }
+                return true;
+            });
+            EqForm ef = null;
+            Step("eq window", () =>
+            {
+                F.Prefs.Eq = -1; F.Prefs.EqGains = new List<double>();
+                ef = new EqForm(F); floating = ef; ef.Show(F);
+                Ok(!Eq.On, "the equalizer starts off");
+                ef.TestPreset(1);
+                Ok(F.Prefs.Eq == 1 && Eq.On && Eq.Gains.SequenceEqual(Eq.Presets[1].gains), "picking Bass boost turns it on with Bass boost's bands");
+                return true;
+            });
+            Step("eq drag", () =>
+            {
+                if (!Pause(3)) return false;
+                ShotForm(ef, "u13_eq_bass_boost");
+                ef.TestDrag(6, 4.5);
+                Ok(F.Prefs.Eq == Eq.CustomIndex && F.Prefs.EqGains.Count == 10 && F.Prefs.EqGains[6] == 4.5 && Eq.Gains[6] == 4.5 && Eq.Gains[0] == 6, "dragging the 2K slider to +4.5 makes it Custom (and keeps the rest)");
+                return true;
+            });
+            Step("eq custom shot", () =>
+            {
+                if (!Pause(3)) return false;
+                ShotForm(ef, "u13_eq_custom");
+                ef.TestOn(false);
+                Ok(F.Prefs.Eq == -1 && !Eq.On, "turning it off: off, and saved off");
+                var re = Settings.Load();
+                Ok(re.Eq == -1 && re.EqLast == Eq.CustomIndex && re.EqGains.Count == 10 && re.EqGains[6] == 4.5, "the custom bands are kept for next time");
+                ef.TestOn(true);
+                Ok(F.Prefs.Eq == Eq.CustomIndex && Eq.Gains[6] == 4.5, "turning it back on brings back Custom");
+                ef.Close();
+                return true;
+            });
+            Step("plays with eq on", () => { P.PlayList(L.Tracks.Take(3).Select(t => t.Id).ToList()); return true; });
+            Step("still playing", () =>
+            {
+                if (!Pause(10)) return false;
+                Ok(P.State == PlayState.Playing && P.Position > 0, "music plays with the equalizer on");
+                F.Go(new Route("settings"));
+                return true;
+            });
+            Step("settings card", () =>
+            {
+                if (!Pause(4)) return false;
+                ScrollToHit("eq");
+                return true;
+            });
+            Step("settings shot", () =>
+            {
+                if (!Pause(4)) return false;
+                Ok(PageHit("eq") != null, "Settings → Sound has the Equalizer button");
+                Shot("u13_settings_sound");
+                F.Prefs.Eq = -1; Eq.Set(-1, null); F.Prefs.Save();
+                return true;
+            });
         }
 
         static Hit PageHit(string id)

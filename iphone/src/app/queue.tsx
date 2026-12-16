@@ -2,10 +2,11 @@ import React, { useMemo } from "react";
 import { FlatList, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { jumpTo, moveInQueue, removeFromQueue, usePlayer } from "@/lib/player";
+import { clearUpNext, jumpTo, moveInQueue, moveToEnd, moveToNext, removeFromQueue, usePlayer } from "@/lib/player";
 import { useSongs } from "@/lib/store";
 import { Song } from "@/lib/types";
 import { Cover, Icon, Tap, useAccent } from "@/ui/kit";
+import { showSheet } from "@/ui/sheet";
 import { C, F } from "@/ui/theme";
 
 type Row = { kind: "head"; title: string } | { kind: "song"; song: Song; index: number; now?: boolean };
@@ -35,11 +36,33 @@ export default function Queue() {
         data={rows}
         keyExtractor={(r, i) => (r.kind === "head" ? "h" + r.title : r.song.id + ":" + r.index) + i}
         contentContainerStyle={{ paddingTop: 22, paddingBottom: ins.bottom + 30 }}
-        ListHeaderComponent={<Text style={[F.h1, { color: C.text, paddingHorizontal: 20, marginBottom: 6 }]}>Up next</Text>}
+        ListHeaderComponent={
+          <View style={qs.head}>
+            <Text style={[F.h1, { color: C.text, flex: 1 }]}>Up next</Text>
+            {queue.length > pos + 1 ? (
+              <Tap onPress={() => upNext > 0
+                ? showSheet({ title: "Clear up next", items: [
+                    { label: `Just the ${upNext === 1 ? "song" : `${upNext} songs`} you added`, icon: "remove-circle-outline", onPress: () => clearUpNext(true) },
+                    { label: "Everything after this song", icon: "trash-outline", danger: true, onPress: () => clearUpNext(false) },
+                  ] })
+                : clearUpNext(false)} hitSlop={8} style={[qs.clear, { borderColor: C.hair }]}>
+                <Icon name="close" size={15} color={C.sub} />
+                <Text style={[F.small, { color: C.sub, marginLeft: 4, fontWeight: "600" }]}>Clear</Text>
+              </Tap>
+            ) : null}
+          </View>
+        }
+        ListEmptyComponent={<Text style={[F.body, { color: C.sub, paddingHorizontal: 20, marginTop: 12 }]}>Nothing is playing.</Text>}
         renderItem={({ item }) => item.kind === "head" ? (
           <Text style={[F.tiny, { color: C.faint, paddingHorizontal: 20, marginTop: 18, marginBottom: 6 }]}>{item.title.toUpperCase()}</Text>
         ) : (
-          <Tap onPress={() => !item.now && jumpTo(item.index)} scale={0.985} style={qs.row}>
+          <Tap onPress={() => !item.now && jumpTo(item.index)} onLongPress={item.now ? undefined : () => showSheet({
+            title: item.song.title, sub: item.song.artist, cover: item.song.coverUri ?? "", accent: item.song.accent, items: [
+              { label: "Play now", icon: "play-outline", onPress: () => jumpTo(item.index) },
+              ...(item.index > pos + 1 ? [{ label: "Play next", icon: "return-down-forward-outline" as const, onPress: () => moveToNext(item.index) }] : []),
+              ...(item.index < queue.length - 1 ? [{ label: "Move to the end", icon: "arrow-down-outline" as const, onPress: () => moveToEnd(item.index) }] : []),
+              { label: "Remove from Up next", icon: "close-circle-outline", danger: true, onPress: () => removeFromQueue(item.index) },
+            ] })} scale={0.985} style={qs.row}>
             <Cover uri={item.song.coverUri} size={46} radius={8} accent={item.song.accent} />
             <View style={{ flex: 1, marginLeft: 12 }}>
               <Text style={[F.body, { color: item.now ? accent : C.text, fontWeight: "600" }]} numberOfLines={1}>{item.song.title}</Text>
@@ -62,4 +85,6 @@ export default function Queue() {
 const qs = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", paddingHorizontal: 18, paddingVertical: 7 },
   btn: { width: 32, height: 36, alignItems: "center", justifyContent: "center" },
+  head: { flexDirection: "row", alignItems: "center", paddingHorizontal: 20, marginBottom: 6 },
+  clear: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, height: 32, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth },
 });

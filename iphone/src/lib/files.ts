@@ -63,7 +63,7 @@ export function saveCover(name: string, data: string | Uint8Array, ext = "jpg"):
     const f = new File(coversFolder, `${name}.${ext}`);
     if (f.exists) f.delete();
     f.create();
-    f.write(bytes);
+    f.writeSync(bytes);
     return f.uri;
   } catch (e) {
     console.warn("AURA couldn't save a cover:", e);

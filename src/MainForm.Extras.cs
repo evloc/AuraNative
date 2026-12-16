@@ -35,6 +35,12 @@ namespace Aura
         // ---------- what's new ----------
         public static readonly (string version, string[] changes)[] Notes =
         {
+            ("0.5.13", new[]
+            {
+                "Equalizer: 10 bands with presets (Bass boost, Vocal, Hip-hop, Late night and more), or drag the sliders to make your own. Settings → Sound, or the speed button's menu",
+                "Make your own smart playlists: + next to Playlists → New smart playlist. Pick rules like \"Artist contains…\", \"Plays is more than…\" or \"Added in the last 30 days\" and the list keeps itself up to date",
+                "Two new smart playlists: Never played and Forgotten favorites (favorites you haven't played in a month)",
+            }),
             ("0.5.12", new[]
             {
                 "The local control API (for the AURA Minecraft mod) can now show the song's cover and the lyric line that's playing, jump to a spot in the song, like it, and set the sleep timer",

@@ -7,6 +7,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { searchCovers, urls } from "../src/lib/coverSites";
 import { bareTitle, lineAt, parse } from "../src/lib/lrc";
 import { decodePng, pickAccent } from "../src/lib/png";
+import { clockOf, qClear, qMove, qRemove, qToEnd, qToNext, sleepLeft, sleepVolume } from "../src/lib/queueCore";
+import { smartSongs } from "../src/lib/smart";
 import { RoomClient, codeServer, findCode, normalizeCode, parseInvite, roomLyricsToLrc } from "../src/lib/roomCore";
 
 let pass = 0, fail = 0;
@@ -113,7 +115,46 @@ async function room() {
   try { execSync("pkill -f 'ui-test[ ]host'"); } catch {}
 }
 
+// Up next editing, the sleep timer's numbers, and smart playlists
+function queueSleepSmart() {
+  // playing B; C and D are songs you added ("Next in queue"); E, F come after ("Then")
+  const q = { queue: ["A", "B", "C", "D", "E", "F"], pos: 1, upNext: 2 };
+  const show = (x: { queue: string[]; upNext: number } | null) => (x ? x.queue.join("") + "/" + x.upNext : "none");
+  ok(show(qRemove(q, 2)) === "ABDEF/1", "remove a song you added: " + show(qRemove(q, 2)));
+  ok(show(qRemove(q, 4)) === "ABCDF/2", "remove a song from Then: " + show(qRemove(q, 4)));
+  ok(qRemove(q, 1) === null && qRemove(q, 0) === null, "the playing song and earlier ones can't be removed");
+  ok(show(qMove(q, 2, 3)) === "ABDCEF/2", "move a song down inside Next in queue: " + show(qMove(q, 2, 3)));
+  ok(show(qMove(q, 3, 4)) === "ABCDEF/1", "moving the last added song down puts it at the top of Then: " + show(qMove(q, 3, 4)));
+  ok(show(qMove(q, 4, 3)) === "ABCDEF/3", "moving the top of Then up adds it to the end of Next in queue: " + show(qMove(q, 4, 3)));
+  ok(show(qMove(q, 5, 4)) === "ABCDFE/2", "move a song up inside Then: " + show(qMove(q, 5, 4)));
+  ok(qMove(q, 2, 1) === null, "nothing moves above the playing song");
+  ok(show(qToNext(q, 5)) === "ABFCDE/3", "Play next on a Then song: " + show(qToNext(q, 5)));
+  ok(show(qToNext(q, 3)) === "ABDCEF/2", "Play next on an added song: " + show(qToNext(q, 3)));
+  ok(show(qToEnd(q, 2)) === "ABDEFC/1", "Move to the end: " + show(qToEnd(q, 2)));
+  ok(show(qClear(q, true)) === "ABEF/0", "Clear just the songs you added: " + show(qClear(q, true)));
+  ok(show(qClear(q, false)) === "AB/0", "Clear everything after this song: " + show(qClear(q, false)));
+
+  const now = 1_000_000;
+  ok(sleepLeft({ sleepAt: now + 90_000, time: 0, duration: 0 }, now) === 90, "a timer 90 s away has 90 s left");
+  ok(sleepLeft({ sleepAt: -1, time: 170, duration: 200 }, now) === 30, "'end of this song' has the rest of the song left");
+  ok(sleepLeft({ sleepAt: 0, time: 0, duration: 0 }, now) === 0, "no timer: nothing left");
+  ok(sleepVolume(60) === 1 && sleepVolume(12) === 1 && Math.abs(sleepVolume(6) - 0.5) < 1e-9 && sleepVolume(0) === 0, "full volume until the last 12 s, half at 6 s, silent at 0");
+  ok(clockOf(872) === "14:32" && clockOf(3900) === "1:05:00" && clockOf(0.4) === "0:01", "countdown text: " + [clockOf(872), clockOf(3900), clockOf(0.4)].join(" "));
+
+  const day = 86400000, t = 100 * day;
+  const song = (id: string, plays: number, addedAt: number, lastPlayed?: number, favorite?: boolean) => ({ id, title: id, artist: "X", plays, addedAt, lastPlayed, favorite });
+  const songs = [song("a", 5, 1, t - day), song("b", 9, 2, t - 2 * day), song("c", 0, 3), song("d", 0, 4, undefined, true), song("e", 1, 5, t - 40 * day, true), song("f", 2, 6, t - 3 * day, true)];
+  const hist = [{ id: "a", at: t - day }, { id: "b", at: t - 2 * day }, { id: "a", at: t - 3 * day }, { id: "gone", at: t - 4 * day }, { id: "f", at: t - 5 * day }];
+  const ids = (k: string) => smartSongs(k, songs, hist, t).map((x) => x.id).join("");
+  ok(ids("most") === "bafe", "Most played, most first: " + ids("most"));
+  ok(ids("recent") === "abf", "Recently played: newest first, each song once, deleted songs skipped: " + ids("recent"));
+  ok(ids("added") === "fedcba", "Recently added: newest first: " + ids("added"));
+  ok(ids("never") === "dc", "Never played: " + ids("never"));
+  ok(ids("forgotten") === "de", "Forgotten favorites (not played in a month): " + ids("forgotten"));
+}
+
 (async () => {
+  queueSleepSmart();
   await lyrics();
   await colors();
   await covers();

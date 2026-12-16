@@ -139,6 +139,58 @@ namespace Aura
             engine.SetAutoPlay(0);
             engine.SetPreload(3);                    // load it all: seeking works straight away
             engine.SetVolume(Curve(vol));
+            hasEq = false;
+            if (Eq.EverOn) AddEq();
+            lock (live) { live.RemoveAll(w => !w.IsAlive); if (!live.Any(w => w.Target == this)) live.Add(new WeakReference(this)); }
+        }
+
+        // ---- the equalizer (Eq.cs, EqEffect.cs): only added once it has been turned on, so with it
+        // off playback is exactly as before. It takes effect from the next time a song is opened.
+        bool hasEq;
+        static readonly List<WeakReference> live = new List<WeakReference>();
+
+        void AddEq()
+        {
+            if (hasEq || engine == null) return;
+            try
+            {
+                var ex = (EqCom.IMFMediaEngineEx)engine;
+                int hr = ex.InsertAudioEffect(new EqEffect(), 1 /* optional: if it can't go in, the song plays without it */);
+                hasEq = hr >= 0;
+                if (hr < 0) App.Log("equalizer couldn't be added (0x" + hr.ToString("X8") + ")");
+            }
+            catch (Exception e) { App.Log("equalizer couldn't be added: " + e.Message); }
+        }
+
+        // the equalizer was just turned on for the first time: add it to every player and open the
+        // song again at the same spot, so it's heard straight away
+        public static void EqTurnedOn()
+        {
+            List<MfAudio> all;
+            lock (live) all = live.Select(w => w.Target as MfAudio).Where(a => a != null).ToList();
+            foreach (var a in all)
+            {
+                if (a.engine == null || a.hasEq) continue;
+                a.AddEq();
+                if (a.hasEq) a.Reopen();
+            }
+        }
+
+        void Reopen()
+        {
+            if (engine == null || source >= sources.Count) return;
+            try
+            {
+                double at = Position;
+                bool play = wantPlay;
+                notify.Error = notify.Ended = notify.Playing = false;
+                started_ = false;
+                if (engine.SetSource(sources[source]) < 0) return;
+                engine.Load();
+                pending = at > 0.05 ? at : -1;
+                if (play) { sincePlay.Restart(); engine.Play(); }
+            }
+            catch (Exception e) { App.Log("equalizer: reopening the song: " + e.Message); }
         }
 
         static double Curve(int v) => Math.Pow(Math.Max(0, Math.Min(100, v)) / 100.0, 1.7);
@@ -273,6 +325,7 @@ namespace Aura
             try { engine.Shutdown(); } catch { }
             try { Marshal.ReleaseComObject(engine); } catch { }
             engine = null;
+            hasEq = false;
         }
 
         public void Dispose() => Kill();

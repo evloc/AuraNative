@@ -55,6 +55,10 @@ namespace Aura
         [DataMember] public string SeenVersion = "";    // the last version whose "what's new" was shown
         [DataMember] public bool ControlApi = true;     // the local control API (for the Minecraft mod), on 127.0.0.1
         [DataMember] public int ControlPort = Aura.ControlApi.DefaultPort;
+        [DataMember] public List<SmartList> SmartLists = new List<SmartList>();   // smart playlists you made
+        [DataMember] public int Eq = -1;                // equalizer preset (Eq.Presets index); -1 = off
+        [DataMember] public List<double> EqGains = new List<double>();   // the "Custom" preset's 10 bands, in dB
+        [DataMember] public int EqLast;                 // the preset picked last (shown when the equalizer is turned back on)
 
         // settings saved by an older AURA don't have the newer ones: start those at their defaults
         [OnDeserializing]
@@ -68,6 +72,7 @@ namespace Aura
             Rate = 1; DiscordApp = ""; AutoYears = true; Separate = "transcribe"; SongLanguage = "en"; LookOnlineAfterTranscribe = true;
             TogetherName = ""; TogetherLast = ""; TogetherLastAt = ""; SeenVersion = "";
             ControlApi = true; ControlPort = Aura.ControlApi.DefaultPort;
+            SmartLists = new List<SmartList>(); Eq = -1; EqGains = new List<double>(); EqLast = 0;
         }
 
         public static string Dir;
@@ -93,6 +98,12 @@ namespace Aura
             if (Folders == null) Folders = new List<string>();
             if (Queue == null) Queue = new List<long>();
             if (Order == null) Order = new List<int>();
+            if (SmartLists == null) SmartLists = new List<SmartList>();
+            SmartLists.RemoveAll(l => l == null);
+            foreach (var l in SmartLists) { if (l.Rules == null) l.Rules = new List<SmartRule>(); l.Rules.RemoveAll(r => r == null); if (l.Name == null) l.Name = ""; if (l.Sort == null) l.Sort = "added"; }
+            if (EqGains == null) EqGains = new List<double>();
+            if (Eq < -1 || Eq >= Aura.Eq.Presets.Length) Eq = -1;
+            if (EqLast < 0 || EqLast >= Aura.Eq.Presets.Length) EqLast = 0;
             if (string.IsNullOrEmpty(Accent)) Accent = "#1688FF";
             if (string.IsNullOrEmpty(SongsSort)) SongsSort = "added";
             Volume = Math.Max(0, Math.Min(100, Volume));

@@ -110,6 +110,7 @@ namespace Aura
             {
                 var m = Menus.New();
                 m.Items.Add(Menus.Item("New playlist…", () => shell.NewPlaylist()));
+                m.Items.Add(Menus.Item("New smart playlist…", () => (shell as MainForm)?.NewSmartList()));
                 m.Items.Add(Menus.Item("Import a playlist file (.m3u)…", () => (shell as MainForm)?.ImportPlaylistFile()));
                 m.Show(PointToScreen(new Point(Width - Theme.P(52), (int)(y + Theme.F(30)))));
             }, "New or import a playlist");
@@ -124,6 +125,19 @@ namespace Aura
                 Theme.Write(g, name, Theme.Font(13.5f, FontStyle.Regular, on), on || hot ? Theme.Text : Theme.Sub, new RectangleF(r.X + Theme.F(40), r.Y, r.Width - Theme.F(54), r.Height));
                 var k = key;
                 AddHit(id, r, () => shell.Go(new Route("smart", k)));
+                y += Theme.F(38);
+            }
+            foreach (var sl in shell.Prefs.SmartLists)
+            {
+                string key = "c" + sl.Id, id = "sm:" + key;
+                var r = new RectangleF(Theme.F(12), y, Width - Theme.F(24), Theme.F(36));
+                bool on = shell.Current != null && shell.Current.Kind == "smart" && shell.Current.Key == key, hot = Hover(id);
+                if (on || hot) Theme.Fill(g, on ? Theme.Surface2 : Theme.Surface, r, Theme.F(9));
+                Icons.Draw(g, "spark", new RectangleF(r.X + Theme.F(14), r.Y + Theme.F(10), Theme.F(16), Theme.F(16)), on ? Theme.AccentText : Theme.Accent);
+                Theme.Write(g, sl.Name, Theme.Font(13.5f, FontStyle.Regular, on), on || hot ? Theme.Text : Theme.Sub, new RectangleF(r.X + Theme.F(40), r.Y, r.Width - Theme.F(54), r.Height));
+                var list = sl;
+                var h = AddHit(id, r, () => shell.Go(new Route("smart", key)));
+                h.Right = pt => SmartMenu(list, pt);
                 y += Theme.F(38);
             }
             if (shell.Lib.Playlists.Count == 0)
@@ -167,7 +181,22 @@ namespace Aura
             AddHit("settings", r, () => shell.Go(new Route("settings")), scan.Running ? "Looking through your music folders" : null, true);
         }
 
-        public static readonly (string key, string name)[] Smart = { ("most", "Most played"), ("recent", "Recently played"), ("added", "Recently added"), ("rated", "Top rated") };
+        public static readonly (string key, string name)[] Smart = { ("most", "Most played"), ("recent", "Recently played"), ("added", "Recently added"), ("rated", "Top rated"), ("never", "Never played"), ("forgotten", "Forgotten favorites") };
+        // smart playlists you made are "c" + their id
+        public static bool IsCustom(string key) => key != null && key.Length > 1 && key[0] == 'c' && long.TryParse(key.Substring(1), out _);
+
+        void SmartMenu(SmartList l, Point pt)
+        {
+            var mf = shell as MainForm;
+            var m = Menus.New();
+            m.Items.Add(Menus.Item("Play", () => shell.Player.PlayList(Aura.Smart.Run(l, shell.Lib.Tracks, Library.Now).Select(t => t.Id).ToList())));
+            m.Items.Add(Menus.Item("Shuffle", () => shell.Player.ShuffleAll(Aura.Smart.Run(l, shell.Lib.Tracks, Library.Now).Select(t => t.Id).ToList())));
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(Menus.Item("Edit rules…", () => mf?.EditSmartList(l)));
+            m.Items.Add(Menus.Item("Save as a normal playlist", () => mf?.FreezeSmartList(l)));
+            m.Items.Add(Menus.Item("Delete…", () => mf?.DeleteSmartList(l)));
+            m.Show(pt);
+        }
 
         void PlaylistMenu(Playlist p, Point pt)
         {

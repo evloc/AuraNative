@@ -7,13 +7,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { mainArtist, norm } from "@/lib/groups";
 import { parse } from "@/lib/lyrics";
-import { cycleRepeat, next, prev, seek, setShuffle, sleepIn, toggle, usePlayer } from "@/lib/player";
+import { cycleRepeat, next, prev, seek, setShuffle, toggle, usePlayer } from "@/lib/player";
 import { roomFavorite, roomLyrics, roomMine, useRoom } from "@/lib/room";
 import { toggleFavorite, useSong, useSongs } from "@/lib/store";
 import { Cover, Icon, IconBtn, Tap, useAccent } from "@/ui/kit";
 import { LyricsView } from "@/ui/lyricsView";
 import { Scrubber } from "@/ui/scrubber";
 import { showSheet } from "@/ui/sheet";
+import { SleepCountdown, sleepMenu } from "@/ui/sleep";
 import { songMenu } from "@/ui/songs";
 import { C, F, alpha, mix, onColor } from "@/ui/theme";
 
@@ -62,14 +63,6 @@ export default function NowPlaying() {
       { label: "Room page", icon: "people-outline", onPress: () => { router.back(); router.push("/(tabs)/together"); } },
     ] });
   };
-  const sleep = () => showSheet({
-    title: "Sleep timer", sub: sleepAt > 0 ? `Pausing at ${new Date(sleepAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : sleepAt === -1 ? "Pausing at the end of this song" : "Pause the music after a while",
-    items: [
-      ...[15, 30, 45, 60, 90].map((m) => ({ label: `${m} minutes`, icon: "moon-outline" as const, onPress: () => sleepIn(m) })),
-      { label: "At the end of this song", icon: "musical-note-outline", onPress: () => sleepIn("end") },
-      ...(sleepAt ? [{ label: "Turn off the timer", icon: "close-circle-outline" as const, onPress: () => sleepIn(null) }] : []),
-    ],
-  });
 
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
@@ -142,7 +135,10 @@ export default function NowPlaying() {
 
         <View style={ns.bottom}>
           <IconBtn name={showLyrics ? "chatbox-ellipses" : "chatbox-ellipses-outline"} size={23} color={showLyrics ? accent : alpha("#FFFFFF", 0.8)} onPress={() => setShowLyrics((x) => !x)} />
-          <IconBtn name={sleepAt ? "moon" : "moon-outline"} size={22} color={sleepAt ? accent : alpha("#FFFFFF", 0.8)} onPress={sleep} />
+          <View style={{ alignItems: "center" }}>
+            <IconBtn name={sleepAt ? "moon" : "moon-outline"} size={22} color={sleepAt ? accent : alpha("#FFFFFF", 0.8)} onPress={sleepMenu} />
+            <SleepCountdown style={{ position: "absolute", bottom: -12, fontSize: 11, fontWeight: "600", color: accent, fontVariant: ["tabular-nums"] }} />
+          </View>
           <IconBtn name={inRoom ? "people-outline" : "list"} size={24} color={alpha("#FFFFFF", 0.8)} onPress={queueOrRoom} />
         </View>
       </View>

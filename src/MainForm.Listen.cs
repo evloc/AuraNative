@@ -119,6 +119,12 @@ namespace Aura
             m.Show(screen);
         }
 
+        public void ShowEq()
+        {
+            using (var f = new EqForm(this)) f.ShowDialog(this);
+            Page?.Invalidate(); Bar.Invalidate();
+        }
+
         public void SpeedMenu(Point screen)
         {
             var m = Menus.New();
@@ -127,6 +133,8 @@ namespace Aura
                 double rr = r;
                 m.Items.Add(Menus.Item(r.ToString("0.##") + "×" + (Math.Abs(Player.Rate - r) < 0.01 ? "   ✓" : ""), () => { Player.Rate = rr; Prefs.Rate = rr; Prefs.Save(); Bar.Invalidate(); Page?.Invalidate(); }));
             }
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(Menus.Item("Equalizer…" + (Prefs.Eq >= 0 ? "   (" + Eq.Presets[Prefs.Eq].name + ")" : ""), ShowEq));
             m.Show(screen);
         }
 

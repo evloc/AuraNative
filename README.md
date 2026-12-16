@@ -50,8 +50,11 @@
   `plays:>10`, `"an exact phrase"`, `-leave-this-out`, and `noart`,
   `nolyrics`, `unrated`, `fav`, `versioned`, `unplayed`.
 - **Ratings and smart playlists** — 1–5 stars (keys 1–5, or the stars in Now
-  Playing); Most played, Recently played, Recently added and Top rated build
-  themselves in the sidebar.
+  Playing); Most played, Recently played, Recently added, Top rated, Never
+  played and Forgotten favorites build themselves in the sidebar. Make your own
+  with **+ → New smart playlist**: rules like "Artist contains…", "Plays is more
+  than…", "Added in the last 30 days" or "Favorite: yes", matched all together or
+  any one of them, sorted how you like, as many songs as you like.
 - **Eras** — group songs by era or session (right-click → More → Set era, or
   Edit info); each era gets a page with its cover.
 - **History** — every song you played, newest first.
@@ -59,6 +62,10 @@
   sidebar, or out to a folder.
 - **A–Z** — long song lists sorted by name get a letter bar on the right.
 - **Between songs** — a short gap, no gap, or a 3–10 second crossfade.
+- **Equalizer** — 10 bands (31 Hz to 16 kHz) with presets (Bass boost, Bass
+  reducer, Treble boost, Vocal, Hip-hop, Rock, Pop, Electronic, Acoustic, Late
+  night) or your own: drag the sliders. Settings → Sound, or the speed button's
+  menu. When it's off, nothing is added to the sound at all.
 - **Even out loudness** — loud songs are turned down to match the rest.
 - **Radio** — when Up next runs out, it keeps going with songs like the last
   one (same artist, era, tempo, and your favorites).

@@ -57,6 +57,7 @@ export async function importFiles(items: { uri: string; name: string }[]) {
   }
   const relinked = new Map<string, Partial<Song>>();
   let skipped = 0;
+  const failed: string[] = [];
   setJob({ label: "Adding songs", done: 0, total: audio.length });
   let i = 0;
   for (const item of audio) {
@@ -69,12 +70,16 @@ export async function importFiles(items: { uri: string; name: string }[]) {
     const src = new File(item.uri);
     const dest = new File(musicFolder, `${id}-${safe}`);
     try {
-      src.copy(dest);
+      // copying finishes later than it starts: wait for it, and make sure the song really arrived,
+      // before the picker's copy is thrown away (deleting it too early left songs with no file)
+      await src.copy(dest);
+      if (!dest.exists) throw new Error("the copy didn't arrive");
       // the picker hands over a copy in the cache; once it's in AURA's folder, free that space
       try { if (item.uri.startsWith(Paths.cache.uri)) src.delete(); } catch {}
       if (match && !relinked.has(match.id)) { relinked.set(match.id, { uri: dest.uri }); byTitle.delete(stemKey(match.title)); }
       else added.push({ id, title: guess.title, artist: guess.artist ?? "Unknown Artist", uri: dest.uri, addedAt: Date.now(), plays: 0 });
     } catch (e) {
+      failed.push(item.name);
       console.warn("AURA couldn't copy", item.name, e);
     }
     if (i % 5 === 0) setJob({ label: "Adding songs", done: i, total: audio.length });
@@ -95,6 +100,7 @@ export async function importFiles(items: { uri: string; name: string }[]) {
   if (added.length) parts.push(`Added ${added.length} song${added.length === 1 ? "" : "s"}`);
   if (skipped) parts.push(`${skipped} already here`);
   if (lyrics) parts.push(`lyrics for ${lyrics}`);
+  if (failed.length) parts.push(`couldn't copy ${failed.length === 1 ? `"${failed[0]}"` : `${failed.length} songs`} — try adding ${failed.length === 1 ? "it" : "them"} again`);
   say(parts.join(" · ") || "Nothing new to add");
   if (added.length) void readTags(added.map((s) => s.id), false);
 }

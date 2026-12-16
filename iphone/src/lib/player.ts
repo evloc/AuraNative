@@ -1,12 +1,13 @@
 // Playing music: one song at a time on iOS's player (the same kind the first iPhone AURA used),
 // with AURA keeping the order. When a song ends, AURA starts the next one — also with the screen
-// locked. The lock screen and Control Center show the song with play / pause.
+// locked. The lock screen and Control Center show the song with previous / play-pause / next.
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AudioPlayer, createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { File } from "expo-file-system";
 import { useSyncExternalStore } from "react";
 
 import { accentOf } from "./colors";
+import { Q, SLEEP_FADE, clockOf, qClear, qMove, qRemove, qToEnd, qToNext, sleepLeft as coreSleepLeft, sleepVolume } from "./queueCore";
 import { say } from "./jobs";
 import { getSong, getState, notePlayed, updateSong } from "./store";
 import { Song } from "./types";
@@ -72,10 +73,14 @@ function ensure(): AudioPlayer {
   if (ap) return ap;
   ap = createAudioPlayer(null, { updateInterval: 250 });
   ap.addListener("playbackStatusUpdate", (st) => {
+    // the lock screen's / Control Center's next and previous buttons (see patches/expo-audio)
+    const remote = (st as unknown as { remoteCommand?: string }).remoteCommand;
+    if (remote) { if (remote === "next") next(); else if (remote === "previous") prev(); return; }
     const n: Partial<PState> = { playing: st.playing, time: st.currentTime || 0, duration: st.duration || 0, loaded: st.isLoaded, buffering: st.isBuffering };
     if (st.playing !== s.playing || Math.abs((st.currentTime || 0) - s.time) > 0.2 || st.isLoaded !== s.loaded || st.duration !== s.duration || st.isBuffering !== s.buffering) set(n);
     if (st.isLoaded && watchdog) { clearTimeout(watchdog); watchdog = undefined; }
     heard(st.currentTime || 0, st.playing, st.duration || 0);
+    sleepFade(st.currentTime || 0, st.duration || 0, st.playing);
     if (st.didJustFinish && !s.room) finished();
   });
   return ap;
@@ -94,7 +99,8 @@ function showOnLockScreen(it: NowItem) {
   const p = ensure();
   try {
     if (!lockOn) {
-      p.setActiveForLockScreen(true, meta(it), { showSeekForward: true, showSeekBackward: true, seekForwardIntervalSeconds: 15, seekBackwardIntervalSeconds: 15 });
+      // previous / play-pause / next, like Apple Music (the ±15 s buttons stay as the fallback)
+      p.setActiveForLockScreen(true, meta(it), { showNextTrack: true, showPreviousTrack: true, showSeekForward: true, showSeekBackward: true, seekForwardIntervalSeconds: 15, seekBackwardIntervalSeconds: 15 });
       lockOn = true;
     } else p.updateLockScreenMetadata(meta(it));
   } catch (e) { console.warn("AURA couldn't show the song on the lock screen:", e); }
@@ -121,6 +127,7 @@ function nowFor(id: string) {
 
 // the song ended: the same one again (repeat one), the next one, or stop
 function finished() {
+  if (s.sleepAt === -1) restoreVolume();
   if (s.sleepAt === -1) { set({ sleepAt: 0, playing: false }); return; }
   if (s.repeat === "one" && s.now) { void ap?.seekTo(0); ap?.play(); resetHeard(); return; }
   const n = nextId();
@@ -136,6 +143,7 @@ function load(id: string, play = true, at = 0) {
   void session();
   const p = ensure();
   p.replace({ uri: song.uri });
+  restoreVolume();
   loadedKey = id;
   resetHeard();
   nowFor(id);
@@ -222,18 +230,20 @@ export function addToQueue(ids: string[]) {
   say(add.length === 1 ? "Added to the queue" : `${add.length} songs added to the queue`);
 }
 
-export function removeFromQueue(index: number) {
-  if (index <= s.pos || index >= s.queue.length) return;
-  const q = s.queue.slice(); q.splice(index, 1);
-  set({ queue: q, upNext: index <= s.pos + s.upNext ? Math.max(0, s.upNext - 1) : s.upNext });
-  save();
-}
-
-export function moveInQueue(from: number, to: number) {
-  if (from <= s.pos || to <= s.pos || from >= s.queue.length || to >= s.queue.length) return;
-  const q = s.queue.slice(); const [x] = q.splice(from, 1); q.splice(to, 0, x);
-  set({ queue: q });
-  save();
+function applyQ(n: Q | null) { if (n) { set(n); save(); } }
+export const removeFromQueue = (index: number) => applyQ(qRemove(s, index));
+// move a song in Up next; crossing between "Next in queue" (songs you added) and "Then" moves it
+// into or out of your part
+export const moveInQueue = (from: number, to: number) => applyQ(qMove(s, from, to));
+// press and hold a song in Up next
+export const moveToNext = (index: number) => applyQ(qToNext(s, index));
+export const moveToEnd = (index: number) => applyQ(qToEnd(s, index));
+// "mine": only the songs you put in Up next yourself; otherwise everything after this song
+export function clearUpNext(mine: boolean) {
+  if (s.room) return;
+  const n = qClear(s, mine);
+  if (n && !mine) baseOrder = baseOrder.filter((id) => n.queue.includes(id));
+  applyQ(n);
 }
 
 export function jumpTo(index: number) {
@@ -263,16 +273,39 @@ export function cycleRepeat() {
   save();
 }
 
-// ---- sleep timer
+// ---- sleep timer: the music fades out over the last 12 seconds, then pauses (like AURA on the PC)
 let sleepTimer: ReturnType<typeof setTimeout> | undefined;
+let faded = false;
+function restoreVolume() { if (faded && ap) { ap.volume = 1; } faded = false; }
+function sleepDone() {
+  if (sleepTimer) clearTimeout(sleepTimer);
+  sleepTimer = undefined;
+  ap?.pause();
+  restoreVolume();
+  set({ sleepAt: 0, playing: false });
+}
 export function sleepIn(minutes: number | "end" | null) {
   if (sleepTimer) clearTimeout(sleepTimer);
+  sleepTimer = undefined;
+  restoreVolume();
   if (minutes === null) { set({ sleepAt: 0 }); return; }
   if (minutes === "end") { set({ sleepAt: -1 }); say("Pausing at the end of this song"); return; }
   const at = Date.now() + minutes * 60000;
   set({ sleepAt: at });
-  sleepTimer = setTimeout(() => { ap?.pause(); set({ sleepAt: 0 }); }, minutes * 60000);
-  say(`Pausing in ${minutes} minutes`);
+  sleepTimer = setTimeout(sleepDone, minutes * 60000);
+  say(minutes >= 60 && minutes % 60 === 0 ? `Pausing in ${minutes / 60} hour${minutes === 60 ? "" : "s"}` : `Pausing in ${minutes} minutes`);
+}
+// seconds until the timer pauses the music (0 = no timer)
+export const sleepLeft = (p: { sleepAt: number; time: number; duration: number } = s) => coreSleepLeft(p);
+export { clockOf };
+function sleepFade(time: number, duration: number, playing: boolean) {
+  if (!s.sleepAt || s.room || !ap) return;
+  if (s.sleepAt > 0 && Date.now() >= s.sleepAt) { sleepDone(); return; }
+  if (!playing) return;
+  const left = sleepLeft({ sleepAt: s.sleepAt, time, duration });
+  if (s.sleepAt === -1 && duration <= 0) return;
+  if (left <= SLEEP_FADE) { ap.volume = sleepVolume(left); faded = true; }
+  else if (faded) restoreVolume();
 }
 
 // ---- plays: a song counts once you've heard 30 seconds (or half of a short one)

@@ -48,5 +48,5 @@ export async function seedDemo() {
   seed(songs, playlists, history, { name: "Evan" });
   // show a song as playing (nothing actually plays)
   const p = getPlayer() as any;
-  Object.assign(p, { now: { key: songs[0].id, title: songs[0].title, artist: songs[0].artist, album: songs[0].album, coverUri: songs[0].coverUri, accent: songs[0].accent, duration: songs[0].duration, song: songs[0] }, queue: songs.slice(0, 8).map((s) => s.id), pos: 0, time: 13.1, duration: songs[0].duration, playing: true });
+  Object.assign(p, { now: { key: songs[0].id, title: songs[0].title, artist: songs[0].artist, album: songs[0].album, coverUri: songs[0].coverUri, accent: songs[0].accent, duration: songs[0].duration, song: songs[0] }, queue: songs.slice(0, 8).map((s) => s.id), pos: 0, upNext: 2, sleepAt: Date.now() + 14.5 * 60000, time: 13.1, duration: songs[0].duration, playing: true });
 }

@@ -29,6 +29,20 @@ namespace Aura
         int dragFrom = -1, dropAt = -1; PointF dragStart; bool dragging;
 
         bool CanReorder => (kind == "playlist" || kind == "queue") && rows.Count > 1;
+        // a smart playlist you made ("c" + its id)
+        SmartList CustomSmart => kind == "smart" && Sidebar.IsCustom(Route.Key) ? shell.Prefs.SmartLists.FirstOrDefault(l => "c" + l.Id == Route.Key) : null;
+        // what the smart playlist's extra column shows: "played", "plays", "rating" or "added"
+        string SmartCol
+        {
+            get
+            {
+                if (kind != "smart") return "added";
+                var c = CustomSmart;
+                if (c != null) return c.Sort == "plays" || c.Sort == "played" || c.Sort == "rating" ? c.Sort : "added";
+                return Route.Key == "recent" || Route.Key == "forgotten" ? "played" : Route.Key == "most" ? "plays" : Route.Key == "rated" ? "rating" : "added";
+            }
+        }
+
         bool Sortable => kind == "songs" || kind == "favorites" || kind == "search" || kind == "missing";
 
         public TrackPage(IShell shell, Route r)
@@ -40,7 +54,7 @@ namespace Aura
             Reload();
         }
 
-        public bool Gone => (kind == "playlist" && playlist == null) || ((kind == "album" || kind == "artist") && rows.Count == 0 && shell.Lib.Tracks.Count > 0);
+        public bool Gone => (kind == "playlist" && playlist == null) || (kind == "smart" && Sidebar.IsCustom(Route.Key) && CustomSmart == null) || ((kind == "album" || kind == "artist") && rows.Count == 0 && shell.Lib.Tracks.Count > 0);
 
         public void Reload()
         {
@@ -83,6 +97,9 @@ namespace Aura
                         case "most": src = lib.Tracks.Where(t => t.Plays > 0).OrderByDescending(t => t.Plays).ThenByDescending(t => t.LastPlayed).Take(100); break;
                         case "recent": src = lib.RecentlyPlayed(100); break;
                         case "added": src = lib.Tracks.OrderByDescending(t => t.Added).Take(100); break;
+                        case "never": src = lib.Tracks.Where(t => t.Plays == 0 && t.LastPlayed <= 0).OrderByDescending(t => t.Added); break;
+                        case "forgotten": src = lib.Tracks.Where(t => t.Fav && (t.LastPlayed <= 0 || Library.Now - t.LastPlayed > 30 * 86400)).OrderBy(t => t.LastPlayed); break;
+                        case var k when Sidebar.IsCustom(k): src = Smart.Run(CustomSmart, lib.Tracks, Library.Now); break;
                         default: src = lib.Tracks.Where(t => t.Rating >= 4).OrderByDescending(t => t.Rating).ThenByDescending(t => t.Plays); break;
                     }
                     break;
@@ -281,7 +298,7 @@ namespace Aura
                 x = start + c.Art + c.Title;
             }
             Head("album", "ALBUM", c.Album, "album");
-            Head("added", kind == "history" || (kind == "smart" && Route.Key == "recent") ? "PLAYED" : kind == "smart" && Route.Key == "most" ? "PLAYS" : kind == "smart" && Route.Key == "rated" ? "RATING" : "ADDED", c.Added, "added");
+            Head("added", kind == "history" || SmartCol == "played" ? "PLAYED" : SmartCol == "plays" ? "PLAYS" : SmartCol == "rating" ? "RATING" : "ADDED", c.Added, "added");
             x += c.Fav;
             if (Sortable) Head("time", "TIME", c.Time, "time", Theme.Right);
             else { var r = new RectangleF(x, y, c.Time - Theme.F(8), colH); Theme.Write(g, "TIME", f, col, r, Theme.Right); }
@@ -351,10 +368,10 @@ namespace Aura
             if (c.Added > 0)
             {
                 string when = kind == "history" && playedAt != null && i < playedAt.Count ? Theme.Ago(playedAt[i])
-                    : kind == "smart" && Route.Key == "most" ? Theme.Count(t.Plays, "play")
-                    : kind == "smart" && Route.Key == "rated" ? new string('★', t.Rating)
-                    : kind == "smart" && Route.Key == "recent" ? Theme.Ago(t.LastPlayed) : Theme.Ago(t.Added);
-                Theme.Write(g, when, Theme.Font(13), kind == "smart" && Route.Key == "rated" ? Theme.AccentText : Theme.Sub, new RectangleF(x, y, c.Added - Theme.F(10), rowH)); x += c.Added;
+                    : SmartCol == "plays" ? Theme.Count(t.Plays, "play")
+                    : SmartCol == "rating" ? new string('★', t.Rating)
+                    : SmartCol == "played" ? (t.LastPlayed > 0 ? Theme.Ago(t.LastPlayed) : "Never") : Theme.Ago(t.Added);
+                Theme.Write(g, when, Theme.Font(13), SmartCol == "rating" ? Theme.AccentText : Theme.Sub, new RectangleF(x, y, c.Added - Theme.F(10), rowH)); x += c.Added;
             }
             // heart: always shown when liked, otherwise on hover
             if (t.Fav || hot)
@@ -384,7 +401,15 @@ namespace Aura
                     break;
                 case "era": eyebrow = "ERA"; title = Route.Key; meta = Theme.Count(rows.Count, "song") + (total > 0 ? ", " + Theme.Long(total) : ""); break;
                 case "history": title = "History"; meta = rows.Count == 0 ? "" : "The songs you played, newest first"; break;
-                case "smart": eyebrow = "SMART PLAYLIST"; title = Sidebar.Smart.FirstOrDefault(x => x.key == Route.Key).name ?? "Playlist"; meta = Theme.Count(rows.Count, "song") + (Route.Key == "rated" ? "  ·  songs you rated 4 or 5 stars" : "  ·  updates by itself"); break;
+                case "smart":
+                    {
+                        eyebrow = "SMART PLAYLIST";
+                        var custom = CustomSmart;
+                        title = custom != null ? custom.Name : Sidebar.Smart.FirstOrDefault(x => x.key == Route.Key).name ?? "Playlist";
+                        meta = Theme.Count(rows.Count, "song") + (custom != null ? "  ·  " + Smart.Describe(custom) + (custom.Limit > 0 ? "  ·  at most " + custom.Limit : "")
+                            : Route.Key == "rated" ? "  ·  songs you rated 4 or 5 stars" : Route.Key == "forgotten" ? "  ·  favorites you haven't played in a month" : "  ·  updates by itself");
+                        break;
+                    }
                 case "mix": eyebrow = "MADE FOR YOU"; title = mix?.Name ?? "Mix"; meta = (mix?.Blurb ?? "This mix is gone for today") + "  ·  " + Theme.Count(rows.Count, "song") + (total > 0 ? ", " + Theme.Long(total) : ""); break;
                 case "favorites": eyebrow = "PLAYLIST"; title = "Favorites"; meta = Theme.Count(rows.Count, "song") + (total > 0 ? ", " + Theme.Long(total) : ""); break;
                 case "queue": title = "Up next"; meta = rows.Count == 0 ? "" : Theme.Count(rows.Count, "song") + ", " + Theme.Long(total); break;

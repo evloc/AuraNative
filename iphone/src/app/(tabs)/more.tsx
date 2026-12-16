@@ -8,12 +8,13 @@ import { artistsOf, fmtLong } from "@/lib/groups";
 import { fillAccents, findLostFiles, pickAndImport, readTags } from "@/lib/importer";
 import { autoFind } from "@/lib/lyrics";
 import { say, setJob } from "@/lib/jobs";
-import { sleepIn, usePlayer } from "@/lib/player";
+import { usePlayer } from "@/lib/player";
 import { getState, setSettings, updateSongs, useHistory, useSettings, useSongs } from "@/lib/store";
 import { Song } from "@/lib/types";
 import { BAR_SPACE } from "@/ui/bar";
 import { Icon, IconName, Screen, SectionTitle, Tap, useAccent } from "@/ui/kit";
 import { showSheet } from "@/ui/sheet";
+import { sleepMenu } from "@/ui/sleep";
 import { confirmRemove } from "@/ui/songs";
 import { C, F, R } from "@/ui/theme";
 
@@ -103,7 +104,7 @@ export default function More() {
           <Toggle icon="sparkles-outline" label="Find lyrics as songs play" value={settings.autoLyrics} onChange={(autoLyrics) => setSettings({ autoLyrics })} accent={accent} />
           <Toggle icon="color-fill-outline" label="Colors follow the cover" value={settings.coverColors} onChange={(coverColors) => { setSettings({ coverColors }); if (coverColors) void fillAccents(); }} accent={accent} />
           <Item icon={sleepAt ? "moon" : "moon-outline"} label="Sleep timer" sub={sleepAt > 0 ? `Pausing at ${new Date(sleepAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : sleepAt === -1 ? "At the end of this song" : "Off"} accent={accent} last
-            onPress={() => showSheet({ title: "Sleep timer", items: [...[15, 30, 45, 60, 90].map((m) => ({ label: `${m} minutes`, icon: "moon-outline" as const, onPress: () => sleepIn(m) })), { label: "At the end of this song", icon: "musical-note-outline", onPress: () => sleepIn("end") }, { label: "Off", icon: "close-circle-outline", onPress: () => sleepIn(null) }] })} />
+            onPress={sleepMenu} />
         </View>
 
         <SectionTitle title="About" />

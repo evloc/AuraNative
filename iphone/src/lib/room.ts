@@ -202,10 +202,10 @@ export function roomFavorite(qid: string) {
     const id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
     const safe = `${s.Artist ? s.Artist + " - " : ""}${s.Title}`.replace(/[^a-zA-Z0-9._ -]/g, "_").replace(/\s+/g, "_").slice(0, 100);
     const dest = new File(musicFolder, `${id}-${safe}${"." + (extOf(file) || "mp3")}`);
-    new File(file).copy(dest);
+    new File(file).copySync(dest);
     let coverUri: string | undefined;
     const art = arts.get(qid);
-    if (art?.startsWith("file:")) { try { ensure(coversFolder); const c2 = new File(coversFolder, `room-${id}.jpg`); new File(art).copy(c2); coverUri = c2.uri; } catch {} }
+    if (art?.startsWith("file:")) { try { ensure(coversFolder); const c2 = new File(coversFolder, `room-${id}.jpg`); new File(art).copySync(c2); coverUri = c2.uri; } catch {} }
     addSongs([{ id, title: s.Title || "Unknown song", artist: s.Artist || "Unknown Artist", uri: dest.uri, coverUri, accent: accents.get(qid), duration: s.Dur || undefined, addedAt: Date.now(), plays: 0, favorite: true, tagsRead: false }]);
     savedFromRoom.set(qid, id);
     say(`Saved "${s.Title}" to your phone and Favorites`);

@@ -17,11 +17,15 @@ Nothing here changes the Windows app or its releases.
 - **Home** — Shuffle everything, Jump back in, On repeat (most played), eras, artists, albums,
   recently added.
 - **Library** — search everything; Songs (sort by recently added, title, artist or most played),
-  Artists, Albums, Eras, Playlists and Favorites.
+  Artists, Albums, Eras, Playlists and Favorites. Playlists also has **smart playlists** that fill
+  themselves: Most played, Recently played, Recently added, Never played and Forgotten favorites.
 - **Now Playing** — big cover over a blurred copy of it, colors from the cover, drag to jump,
-  shuffle, repeat (all / one), favorite, sleep timer, up next (reorder or take songs out), and
+  shuffle, repeat (all / one), favorite, **sleep timer** (10 minutes to 2 hours or the end of the
+  song; it counts down under the moon and fades the music out before it pauses), **Up next**
+  (reorder, take songs out, press and hold for Play next / Move to the end, or Clear), and
   **lyrics** that light up line by line (tap a line to jump there).
-- **Lock screen and Control Center** — the song and cover, play / pause and jump 15 seconds.
+- **Lock screen and Control Center** — the song and cover, previous / play-pause / next (and the
+  next / previous buttons on headphones and in the car).
   When a song ends the next one starts, also with the screen locked.
 - **Lyrics** — found on LRCLIB as songs play (More → settings), or Find lyrics from a song's
   menu, or type / paste your own (plain or timed `[01:02.50]` lines).
@@ -44,12 +48,12 @@ Nothing here changes the Windows app or its releases.
 GitHub builds it on one of its Macs:
 
 ```
-git tag iphone-v1.0.3
-git push origin iphone-v1.0.3
+git tag iphone-v1.0.4
+git push origin iphone-v1.0.4
 ```
 
 When the "Build AURA for iPhone" run finishes (about 15–25 minutes, see the Actions tab), the
-release **AURA for iPhone 1.0.3** has **AURA.ipa**. Install it with **Sideloadly**: plug in the
+release **AURA for iPhone 1.0.4** has **AURA.ipa**. Install it with **Sideloadly**: plug in the
 iPhone, drag AURA.ipa in, sign in with your Apple ID, press Start. On the phone: Settings →
 General → VPN & Device Management → trust your Apple ID, and turn on Developer Mode if asked.
 

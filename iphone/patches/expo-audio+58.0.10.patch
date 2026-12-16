@@ -1,0 +1,31 @@
+diff --git a/node_modules/expo-audio/ios/AudioPlayer.swift b/node_modules/expo-audio/ios/AudioPlayer.swift
+index 0f68a52..c14eff0 100644
+--- a/node_modules/expo-audio/ios/AudioPlayer.swift
++++ b/node_modules/expo-audio/ios/AudioPlayer.swift
+@@ -82,6 +82,26 @@ public class AudioPlayer: SharedRef<AVPlayer>, Playable, LockScreenPlayable {
+     ref
+   }
+ 
++  // AURA keeps its own queue, so the lock screen's next / previous buttons are handed to
++  // JavaScript (as a playback status update with "remoteCommand") and AURA picks the song.
++  var supportsNextTrack: Bool {
++    true
++  }
++
++  var supportsPreviousTrack: Bool {
++    true
++  }
++
++  func nextTrack() {
++    let payload: [String: Any?] = ["remoteCommand": "next"]
++    self.emit(event: AudioConstants.playbackStatus, payload: payload)
++  }
++
++  func previousTrack() {
++    let payload: [String: Any?] = ["remoteCommand": "previous"]
++    self.emit(event: AudioConstants.playbackStatus, payload: payload)
++  }
++
+   var currentOffsetFromLive: Double? {
+     // currentDate() blocks until the item has loaded, and a still-loading item looks live too.
+     guard let item = ref.currentItem, item.status == .readyToPlay, item.duration.isIndefinite,

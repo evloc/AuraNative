@@ -183,7 +183,9 @@ namespace Aura
             by += Theme.F(42);
             Toggle(g, "rad", x, by, cw - Theme.F(44), "Radio — when Up next runs out, keep going with songs like the last one", shell.Prefs.Radio, () => { shell.Prefs.Radio = !shell.Prefs.Radio; shell.Player.Radio = shell.Prefs.Radio; shell.Prefs.Save(); Invalidate(); });
             by += Theme.F(42);
-            Theme.Write(g, "Speed " + shell.Player.Rate.ToString("0.##") + "×   ·   Sleep timer: the moon button at the bottom   ·   Equalizer: not in this version yet", Theme.Font(13), Theme.Faint, new RectangleF(x, by + Theme.F(6), cw - Theme.F(44), Theme.F(24)));
+            Theme.Write(g, "Equalizer", Theme.Font(14), Theme.Sub, new RectangleF(x, by, Theme.F(140), Theme.F(32)));
+            var eqr = Pill(g, "eq", x + Theme.F(140), by, shell.Prefs.Eq >= 0 ? Eq.Presets[shell.Prefs.Eq].name + "  ›" : "Off  ›", () => mf?.ShowEq(), shell.Prefs.Eq >= 0, null, 32);
+            Theme.Write(g, "Speed " + shell.Player.Rate.ToString("0.##") + "×   ·   Sleep timer: the moon button at the bottom", Theme.Font(13), Theme.Faint, new RectangleF(eqr.Right + Theme.F(18), by + Theme.F(4), cw - (eqr.Right - x) - Theme.F(60), Theme.F(24)));
             y += h + Theme.F(20);
 
             // ---- Discord

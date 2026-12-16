@@ -78,6 +78,8 @@ namespace Aura
                 return 1;
             }
 
+            // the equalizer as it was left (before the player is made, so it gets the effect if it's on)
+            Eq.Set(prefs.Eq, prefs.EqGains);
             var player = new Player(lib, AudioEngine.Create(test));
             var form = new MainForm(lib, player, prefs);
             form.Load += (s, e) => { Art.Init(App.DataDir); form.Start(); };
