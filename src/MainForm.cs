@@ -634,6 +634,7 @@ namespace Aura
             }
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Menus.Item(one != null ? "Edit info…" : "Edit info for " + tracks.Count + " songs…", () => EditInfo(tracks)));
+            m.Items.Add(Menus.Item("Smart Library…", () => OpenSmartLibrary(tracks)));
             m.Items.Add(Menus.Item("Find a cover…", () => FindCover(tracks)));
             var more = Menus.Item("More", null);
             Menus.Sub(more);
@@ -646,6 +647,7 @@ namespace Aura
             if (wrong.Count > 0)
                 more.DropDownItems.Add(Menus.Item(wrong.Count == 1 ? "Fix file type (it's really " + AudioKind.Name(wrong[0].k) + ")" : "Fix file type for " + wrong.Count + " songs", () => FixTypes(wrong)));
             if (one != null) more.DropDownItems.Add(Menus.Item("Find lyrics…", () => FindLyrics(one)));
+            if (one != null) more.DropDownItems.Add(Menus.Item("Send lyrics to devices…", () => SendLyrics(one)));
             var convertible = tracks.Where(Converter.CanConvert).ToList();
             if (convertible.Count > 0) more.DropDownItems.Add(Menus.Item(convertible.Count == 1 ? "Convert to MP3…" : "Convert " + convertible.Count + " songs to MP3…", () => ConvertToMp3(convertible)));
             if (one != null)

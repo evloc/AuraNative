@@ -1,4 +1,6 @@
-# AURA for iPhone
+# AURA for iPhone 1.1.0
+
+Open **More → Smart Library** to review missing metadata and artwork. You can also identify local MP3 and PCM WAV recordings with an optional audio lookup. Use **Send lyrics to devices** from a song’s menu to share the words and timing. See the [update guide](../SMART-LIBRARY.md).
 
 AURA on your phone: your own songs, played right from the phone (no internet needed), with
 AURA's look — the colors follow the cover, a big Now Playing screen with timed lyrics, and pages
@@ -29,8 +31,9 @@ Nothing here changes the Windows app or its releases.
 - **Lock screen and Control Center** — the song and cover, previous / play-pause / next (and the
   next / previous buttons on headphones and in the car).
   When a song ends the next one starts, also with the screen locked.
-- **Lyrics** — found on LRCLIB as songs play (More → settings), or Find lyrics from a song's
-  menu, or type / paste your own (plain or timed `[01:02.50]` lines).
+- **Lyrics** — Find lyrics checks LRCLIB, LRCMux and lyrics.ovh. Filter results by source,
+  preview matches and save timed or plain lyrics. Use More → Find missing lyrics to rescan.
+  In Now Playing, tap Earlier or Later to adjust the lyrics. Tap the delay to reset it.
 - **Edit info** — title, artist, album, album artist, era, year, track number, lyrics.
   Album pages can put a whole album in an era or rename it.
 - **Find a cover** — Apple Music, Deezer, YouTube (black bars cut off), the web, Last.fm, Genius
@@ -59,17 +62,9 @@ Nothing here changes the Windows app or its releases.
 
 ## Getting it on your iPhone (no Mac needed)
 
-GitHub builds it on one of its Macs:
+Push your updated source to a branch and choose **Actions → Build AURA for iPhone → Run workflow** for that branch. A manual build gives you a build in the run’s artifacts. Extract AURA.ipa and install it over your existing app using the same bundle identifier and signing account in Sideloadly. Keep a backup of your original music.
 
-```
-git tag iphone-v1.0.7
-git push origin iphone-v1.0.7
-```
-
-When the "Build AURA for iPhone" run finishes (about 15–25 minutes, see the Actions tab), the
-release **AURA for iPhone 1.0.7** has **AURA.ipa**. Install it with **Sideloadly**: plug in the
-iPhone, drag AURA.ipa in, sign in with your Apple ID, press Start. On the phone: Settings →
-General → VPN & Device Management → trust your Apple ID, and turn on Developer Mode if asked.
+For a public release, the existing workflow also recognizes the tag `iphone-v1.1.0`.
 
 With a free Apple ID the app stops opening after 7 days; install it again the same way (your
 songs and playlists stay). A paid Apple developer account ($99/year) makes it last a year.

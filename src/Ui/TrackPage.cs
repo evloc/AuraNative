@@ -514,7 +514,9 @@ namespace Aura
                 if (kind == "missing" && rows.Count > 0)
                 {
                     var all = rows.ToList();
-                    if (Route.Key == "noart") bx = Pill(g, "fc", bx, py, "Find a cover for the first one", () => shell.FindCover(new List<Track> { all[0] }), icon: "search").Right + Theme.F(10);
+                    if (Route.Key != "nolyrics" && FindForm() is MainForm reviewWindow)
+                        bx = Pill(g, "review", bx, py, "Smart Library", () => reviewWindow.OpenSmartLibrary(all), icon: "search").Right + Theme.F(10);
+                    if (Route.Key == "noart") bx = Pill(g, "fc", bx, py, "Find a cover", () => shell.FindCover(new List<Track> { all[0] }), icon: "search").Right + Theme.F(10);
                     else if (Route.Key == "nolyrics") bx = Pill(g, "la", bx, py, "Look again for all", () => { shell.Lyrics.TryAllAgain(); shell.Toast("Looking again for songs without lyrics"); }, icon: "refresh").Right + Theme.F(10);
                     else
                     {

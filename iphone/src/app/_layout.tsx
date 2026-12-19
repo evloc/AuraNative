@@ -70,6 +70,7 @@ export default function Root() {
           <Stack.Screen name="room-add" options={{ presentation: "modal" }} />
           <Stack.Screen name="account" options={{ presentation: "modal" }} />
           <Stack.Screen name="stats" />
+          <Stack.Screen name="smart-library" />
           <Stack.Screen name="smart-edit" options={{ presentation: "modal" }} />
         </Stack>
         <SheetHost />

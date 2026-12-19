@@ -8,6 +8,7 @@ const STAMP = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
 export function parse(text: string | undefined, from?: string): Lyrics | null {
   if (!text || !text.trim()) return null;
   const rows = text.replace(/\r\n?/g, "\n").split("\n");
+  const offset = Number(/\[offset\s*:\s*([+-]?\d{1,8})\s*\]/i.exec(text)?.[1] ?? 0) / 1000;
   const lines: Line[] = [];
   let timedRows = 0;
   for (const row of rows) {
@@ -17,7 +18,7 @@ export function parse(text: string | undefined, from?: string): Lyrics | null {
     let rest = row;
     while ((m = STAMP.exec(row))) {
       const frac = m[3] ? +m[3] / Math.pow(10, m[3].length) : 0;
-      stamps.push(+m[1] * 60 + +m[2] + frac);
+      stamps.push(Math.max(0, +m[1] * 60 + +m[2] + frac - offset));
       rest = row.slice(m.index + m[0].length);
     }
     // word timings inside a line ("<00:12.30>word") aren't shown
@@ -26,7 +27,9 @@ export function parse(text: string | undefined, from?: string): Lyrics | null {
     else if (/^\[[a-z]+:.*\]$/i.test(row.trim())) continue;     // [ar: …] [ti: …] tags
     else lines.push({ t: -1, text: row.trim() });
   }
-  if (timedRows >= 3) {
+  // A short transferred excerpt may only have one or two timed lines.
+  // Keep mixed plain text with a stray timestamp in plain mode.
+  if (timedRows >= 3 || (timedRows > 0 && lines.every(line => line.t >= 0 || !line.text))) {
     const timed = lines.filter((l) => l.t >= 0).sort((a, b) => a.t - b.t);
     return { timed: true, lines: timed, plain: timed.map((l) => l.text).join("\n"), from };
   }

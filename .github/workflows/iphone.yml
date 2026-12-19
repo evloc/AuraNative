@@ -52,6 +52,8 @@ jobs:
           npx tsc --noEmit
           npx eslint src
           npm run test:stability
+          npm run test:lyrics
+          npm run test:smart
 
       - name: Make the iOS project from app.json
         run: npx expo prebuild --platform ios --clean --no-install

@@ -77,8 +77,8 @@ function Form({ song }: { song: Song }) {
           </Text>
           <View style={[es.coverBtns, { justifyContent: "flex-start" }]}>
             <Btn small label="Find lyrics" icon="search" kind="soft" onPress={() => router.push({ pathname: "/lyrics/[id]", params: { id: song.id } })} />
-            <Btn small label={song.lyrics ? "Edit" : "Type them"} icon="create-outline" kind="soft" onPress={() => askText({ title: "Lyrics", sub: "Plain lines, or timed .lrc lines like [01:02.50] words", initial: song.lyrics ?? "", multiline: true, ok: "Save", onDone: (t) => updateSong(song.id, { lyrics: t.trim() || undefined, lyricsFrom: t.trim() ? "you" : undefined }) })} />
-            {song.lyrics ? <Btn small label="Remove" icon="trash-outline" kind="danger" onPress={() => updateSong(song.id, { lyrics: undefined, lyricsFrom: undefined, lyricsChecked: Date.now() })} /> : null}
+            <Btn small label={song.lyrics ? "Edit" : "Type them"} icon="create-outline" kind="soft" onPress={() => askText({ title: "Lyrics", sub: "Plain lines, or timed .lrc lines like [01:02.50] words", initial: song.lyrics ?? "", multiline: true, ok: "Save", onDone: (t) => updateSong(song.id, { lyrics: t.trim() || undefined, lyricOffset: 0, lyricsFrom: t.trim() ? "you" : undefined }) })} />
+            {song.lyrics ? <Btn small label="Remove" icon="trash-outline" kind="danger" onPress={() => updateSong(song.id, { lyrics: undefined, lyricOffset: 0, lyricsFrom: undefined, lyricsChecked: Date.now() })} /> : null}
           </View>
 
           <View style={{ marginTop: 30 }}>

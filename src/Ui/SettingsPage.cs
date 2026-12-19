@@ -80,6 +80,14 @@ namespace Aura
             Pill(g, "rescan", bx, fy + Theme.F(4), shell.Lib.Scan.Running ? "Scanning…" : "Scan again", shell.Rescan, false, "refresh");
             y += h + Theme.F(20);
 
+            if (FindForm() is MainForm libraryWindow)
+            {
+                h = Theme.F(150);
+                x = Card(g, y, h, "Smart Library", "Find missing tags and covers, identify songs by sound and review each change before saving it to your files.");
+                Pill(g, "smartlibrary", x, y + Theme.F(92), "Review library", () => libraryWindow.OpenSmartLibrary(), true, "search");
+                y += h + Theme.F(20);
+            }
+
             // ---- look
             h = Theme.F(366);
             x = Card(g, y, h, "Look", null);
@@ -127,7 +135,7 @@ namespace Aura
 
             // ---- lyrics
             h = Theme.F(226);
-            x = Card(g, y, h, "Lyrics", "Lyrics already in your songs, or in a .lrc file next to them, show up by themselves. For songs without any, AURA looks on LRCLIB and Genius and only keeps a match when the title and artist both agree. Found lyrics are saved in AURA — your music files aren't changed.", 60);
+            x = Card(g, y, h, "Lyrics", "AURA reads lyrics from your music and nearby .lrc files first. For missing lyrics it checks LRCLIB, LRCMux, lyrics.ovh and Genius. Timed results with a matching artist, title and length come first. Picks stay in AURA.", 60);
             float lyy = y + Theme.F(128);
             Toggle(g, "auto", x, lyy, cw - Theme.F(44), "Look for lyrics by itself", shell.Prefs.AutoLyrics, () => { shell.Prefs.AutoLyrics = !shell.Prefs.AutoLyrics; shell.Prefs.Save(); shell.Lyrics.Nudge(); Invalidate(); });
             var au = shell.Lyrics.Auto;

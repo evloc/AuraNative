@@ -27,6 +27,7 @@ namespace Aura
                     () => { Prefs.Save(); Side.Invalidate(); if (Current?.Kind == "smart" && Page is TrackPage tp) tp.Reload(); });
                 FavSync.Changed += () => { if (Page is SettingsPage sp) sp.Invalidate(); pairing?.Refresh_(); signIn?.Refresh_(); };
                 FavSync.Got += (from, id, done, failed) => Sender?.Answered(from, id, done, failed);
+                FavSync.LyricsReceived += ReviewLyrics;
                 // a playlist changed here: sent a few seconds from now
                 double lastSig = -1;
                 Lib.Changed += () =>

@@ -6,14 +6,18 @@ namespace System.Windows.Forms {
 namespace Aura {
     class Track {
         public long Id;
-        public string ArtistKey="", AlbumKey="", Era="";
+        public string ArtistKey="", AlbumKey="", Era="", Title="", Artist="", Album="";
         public string Path => Id.ToString();
-        public string Name => Path;
-        public bool Fav;
+        public string Name => Title.Length == 0 ? Path : Title;
+        public bool Fav, HasLyrics;
         public double Duration = 120, Added;
         public int Rating, Plays;
     }
     class Library {
+        public Db Db;
+        public static double Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        public readonly ScanState Scan = new();
+        public class ScanState { public bool Running; }
         public List<Track> Tracks = Enumerable.Range(1,10000).Select(i => new Track { Id=i }).ToList();
         public Track Get(long id) => id < 1 || id > Tracks.Count ? null : Tracks[(int)id-1];
         public bool Relocate(Track t) => false;
@@ -50,8 +54,15 @@ namespace Aura {
         public static string Name(string k) => k;
         public static string Header(string p) => "";
     }
-    static class FileX { public static bool Exists(string p)=>true; public static string Long(string p)=>p; }
+    static class FileX { public static bool Exists(string p)=>long.TryParse(p,out _) || File.Exists(p); public static string Long(string p)=>p; }
     static class App { public static void Log(string text) {} }
+    static class Perf { public static void Here(string label) {} }
+    class Tags {
+        public bool HasLyrics;
+        public string LyricsText, WordsRaw;
+        public List<(double,string)> Synced;
+        public static Tags Read(string path) => new();
+    }
     static class CrashGuard { public static void Doing(string a,string b) {} }
     public class SmartRule {}
     public class SmartList { public List<SmartRule> Rules; public string Name,Sort; }

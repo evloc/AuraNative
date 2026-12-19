@@ -7,11 +7,13 @@ import * as Crypto from "expo-crypto";
 import * as Device from "expo-device";
 import * as SecureStore from "expo-secure-store";
 import { useSyncExternalStore } from "react";
-import { AppState } from "react-native";
+import { Alert, AppState } from "react-native";
 
 import { web } from "./files";
+import { say } from "./jobs";
+import { LyricTransfer, lyricChanges, lyricTarget, lyricTransfer, validLyrics } from "./lyricSync";
 import { download, offered, onAnswer } from "./receive";
-import { getState, setPlaylists, setSmartLists, subscribe, updateSongs } from "./store";
+import { getSong, getState, setPlaylists, setSmartLists, subscribe, updateSong, updateSongs } from "./store";
 import { Host, PhoneSync, SyncState, accountProblem, normalizeCode } from "./syncCore";
 import { keyOf, listChanges, myLists, myPlays, playChanges } from "./syncData";
 import { Song } from "./types";
@@ -65,6 +67,12 @@ const host: Host = {
   lists: () => { const r = myLists(lib()); if (r.named) quietly(() => setPlaylists(r.named!)); return r.lists; },
   applyLists: (items) => { const r = listChanges(lib(), items); quietly(() => { setPlaylists(r.playlists); setSmartLists(r.smart); }); },
   onOffer: (o) => offered(o),
+  onLyrics: (device, item) => {
+    if (engine?.paired && validLyrics(item)) {
+      lyricInbox.push({ device, item, session: engine.st });
+      reviewNext();
+    }
+  },
 };
 
 let engine: PhoneSync | null = null;
@@ -113,7 +121,7 @@ export async function startSync() {
     remember();
     if (engine?.st.dirty.length && !applying) soon(3000);
   });
-  AppState.addEventListener("change", (a) => { if (a === "active") soon(500); });
+  AppState.addEventListener("change", (a) => { if (a === "active") { soon(500); reviewNext(); } });
   soon(1500);
 }
 
@@ -148,6 +156,65 @@ async function tick() {
 }
 
 export function syncNow() { soon(0); }
+
+// Review one song at a time, including when several devices sent lyrics while the
+// app was closed. Re-check the target and its saved lyrics at confirmation time.
+const lyricInbox: { device: string; item: LyricTransfer; session: SyncState }[] = [];
+let reviewing = false, sending = false;
+function reviewNext() {
+  if (reviewing || AppState.currentState !== "active") return;
+  while (lyricInbox.length) {
+    const { device, item, session } = lyricInbox.shift()!;
+    if (engine?.st !== session) continue;
+    const song = lyricTarget(getState().songs, item);
+    if (!song) { say("Lyrics skipped. Check title, artist, duration and duplicates."); continue; }
+    const change = lyricChanges(song, item);
+    if (!change) continue;
+    const action = change.lyrics === undefined ? "Adjust the timing" : song.lyrics ? "Replace your saved lyrics and timing" : "Save these lyrics";
+    const preview = item.text.length <= 170 ? item.text : item.text.slice(0, 170) + "…";
+    reviewing = true;
+    const finish = () => { reviewing = false; setTimeout(reviewNext, 300); };
+    const apply = () => {
+      const current = lyricTarget(getState().songs, item);
+      if (engine?.st === session && current?.id === song.id && current.uri === song.uri &&
+          current.lyrics === song.lyrics && current.lyricOffset === song.lyricOffset) {
+        quietly(() => updateSong(song.id, change));
+        say("Lyrics saved for " + song.title);
+      } else say("Song or account changed. Please send the lyrics again.");
+      finish();
+    };
+    Alert.alert("Lyrics from " + device, song.title + " · " + song.artist + "\n\n" + preview +
+      "\n\n" + action + " on this iPhone? The new adjustment is " + item.ms + " ms.", [
+      { text: "Keep mine", style: "cancel", onPress: finish },
+      { text: change.lyrics && song.lyrics ? "Replace" : "Apply", onPress: apply },
+    ]);
+    return;
+  }
+}
+
+export function sendLyrics(id: string) {
+  if (!engine?.paired) { Alert.alert("Connect your devices", "Sign in or pair both devices in AURA first."); return; }
+  if (sending) { say("Already sending lyrics"); return; }
+  const song = getSong(id), session = engine.st;
+  if (!song?.lyrics) { say("Add lyrics to this song first"); return; }
+  const item = lyricTransfer(song);
+  if (!validLyrics(item)) { say("Use up to 16,000 characters of lyrics per song"); return; }
+  Alert.alert("Send lyrics", "Send the saved lyrics and timing for “" + song.title +
+    "” to your other AURA devices? Each will ask before saving. Both devices need this song and the latest update.", [
+    { text: "Cancel", style: "cancel" },
+    { text: "Send", onPress: async () => {
+      if (engine?.st !== session || !engine.paired || sending) return;
+      sending = true;
+      say("Sending lyrics…");
+      try {
+        await engine.tell({ k: "lyrics", lyrics: item });
+        say("Lyrics sent. Open AURA on your other device to review.");
+      } catch { Alert.alert("Couldn’t send lyrics", "Check your connection and try again."); }
+      finally { sending = false; }
+    } },
+  ]);
+}
+
 // a playlist or smart playlist changed here: sent on the next sync, a moment from now
 export function listsChanged() { if (engine?.paired) soon(4000); }
 

@@ -15,6 +15,7 @@ import { cbc } from "@noble/ciphers/aes";
 import { hmac } from "@noble/hashes/hmac";
 import { pbkdf2Async } from "@noble/hashes/pbkdf2";
 import { sha256 } from "@noble/hashes/sha256";
+import type { LyricTransfer } from "./lyricSync";
 
 export type Fav = { l: 0 | 1; t: number };          // liked or not, and when that was decided (ms; 1 = "was a favorite when paired")
 export type FavMap = Record<string, Fav>;
@@ -29,7 +30,8 @@ export type ListItem = { id: string; name: string; keys: string[]; t: number; de
 export type OfferSong = { f: string; h: string; name: string; title: string; artist: string; album?: string; size: number; sha: string; ext: string };
 export type Offer = { id: string; from: string; fromName: string; songs: OfferSong[]; lan: string[]; net?: string; token: string; t: number };
 export type Msg = {
-  k: "hello" | "welcome" | "no" | "favs" | "bye" | "plays" | "lists" | "ask" | "offer" | "got";
+  k: "hello" | "welcome" | "no" | "favs" | "bye" | "plays" | "lists" | "ask" | "offer" | "got" | "lyrics";
+  lyrics?: LyricTransfer;
   from?: string; dev?: string; id?: string; secret?: string; name?: string; kind?: string; to?: string;
   full?: boolean; part?: number; of?: number; items?: Item[];
   plays?: PlayItem[]; lists?: ListItem[];
@@ -278,6 +280,7 @@ export type Host = {
   applyLists?: (lists: ListItem[]) => void;
   // the PC offered songs to this device
   onOffer?: (o: Offer) => void;
+  onLyrics?: (device: string, item: LyricTransfer) => void;
   onGot?: (from: string, id: string, done: string[], failed: string[]) => void;
 };
 
@@ -387,7 +390,9 @@ export class PhoneSync {
   async sync(): Promise<{ got: number; sent: number }> {
     if (!this.paired) return { got: 0, sent: 0 };
     const secret = this.key(), topic = topicOf(secret), now = this.host.now();
+    const session = this.st;
     const notes = await readNotes(this.host.server, topic, this.st.since, this.host.fetch);
+    if (this.st !== session) return { got: 0, sent: 0 };
     const favChanged = new Set<string>(), playChanged = new Set<string>(), incoming: ListItem[] = [];
     // this device's playlists before applying anyone else's (so changes made here are noticed)
     let listsDirty = this.localLists(now);
@@ -424,6 +429,7 @@ export class PhoneSync {
           incoming.push(l);
         }
       } else if (m.k === "ask") this.pendingFull = true;
+      else if (m.k === "lyrics" && m.from && m.lyrics) this.host.onLyrics?.(m.name || "Another device", m.lyrics);
       else if (m.k === "offer" && m.offer && m.to === this.st.me && this.host.onOffer)
         this.host.onOffer({ ...m.offer, from: m.from ?? "", fromName: m.name ?? "your PC", t: now });
       else if (m.k === "got" && this.host.onGot && m.id) this.host.onGot(m.from ?? "", m.id, m.done ?? [], m.failed ?? []);

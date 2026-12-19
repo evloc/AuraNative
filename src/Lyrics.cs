@@ -23,8 +23,12 @@ namespace Aura
     sealed class Lyrics
     {
         public string Plain = "";
+        // The original text, before user timing adjustments. Do not reconstruct from
+        // shifted Lines, since an early line may have already been clamped to zero.
+        public string Unshifted = "";
         public List<LyricLine> Lines;               // timed lines, or null for plain lyrics
         public string Source = "";                  // "In the song file", "From LRCLIB", ...
+        public int OffsetMs;
         public bool FromAura;                       // found online by AURA (can be removed)
         public bool Timed => Lines != null && Lines.Count > 0;
         public bool ByWord => Timed && Lines.Any(l => l.Words != null);
@@ -37,7 +41,7 @@ namespace Aura
         {
             // lyrics saved by iTunes and some taggers end their lines with \r alone; one line per line, whatever the ending
             text = NormLines(text).Trim();
-            var l = new Lyrics { Source = source };
+            var l = new Lyrics { Source = source, Unshifted = synced != null && synced.Count > 0 ? Lrc.ToLrc(synced) : text };
             List<(double t, string line)> timed = synced != null && synced.Count > 0 ? synced : Lrc.Parse(text);
             if (timed != null && timed.Count > 0)
             {
@@ -65,7 +69,7 @@ namespace Aura
             if (!IsTimed(text)) return null;
             double offset = 0;
             var m = Regex.Match(text, @"\[offset\s*:\s*([+-]?\d+)\s*\]", RegexOptions.IgnoreCase);
-            if (m.Success) offset = int.Parse(m.Groups[1].Value) / 1000.0;
+            if (m.Success && int.TryParse(m.Groups[1].Value, out int msOffset)) offset = msOffset / 1000.0;
             var outp = new List<(double, string)>();
             foreach (var raw in Lyrics.NormLines(text).Split('\n'))
             {
@@ -136,16 +140,17 @@ namespace Aura
         }
     }
 
-    // finding lyrics online: LRCLIB (free, often timed) and Genius (words only)
+    // Both timed and plain results, with the original provider shown in AURA.
     sealed class Found
     {
-        public string Source = "", Title = "", Artist = "", Album = "", Url = "";
+        public string Source = "", Provider = "", Title = "", Artist = "", Album = "", Url = "";
         public double Duration;
         public string Synced;      // LRC text when timed
         public string Plain;       // words (Genius: filled in on demand)
         public double Score;
         public bool IsTimed => !string.IsNullOrEmpty(Synced);
-        public string SourceName => Source == "lrclib" ? "LRCLIB" : Source == "ovh" ? "lyrics.ovh" : "Genius";
+        public string SourceName => Source == "lrcmux" ? (Provider.Length > 0 ? "LRCMux · " + Provider : "LRCMux")
+            : Source == "lrclib" ? "LRCLIB" : Source == "ovh" ? "lyrics.ovh" : "Genius";
     }
 
     [DataContract] sealed class LrclibItem
@@ -183,6 +188,106 @@ namespace Aura
         public static string LrclibUrl = Environment.GetEnvironmentVariable("AURA_LRCLIB_URL") ?? "https://lrclib.net";
         public static string GeniusUrl = Environment.GetEnvironmentVariable("AURA_GENIUS_URL") ?? "https://genius.com";
         public static string OvhUrl = Environment.GetEnvironmentVariable("AURA_OVH_URL") ?? "https://api.lyrics.ovh";
+
+        public static string LrcmuxUrl = Environment.GetEnvironmentVariable("AURA_LRCMUX_URL") ?? "https://api.lrcmux.dev";
+
+        [DataContract] sealed class MuxResponse
+        {
+            [DataMember(Name = "track")] public MuxTrack Track;
+            [DataMember(Name = "meta")] public MuxMeta Meta;
+            [DataMember(Name = "lines")] public List<MuxLine> Lines;
+        }
+        [DataContract] sealed class MuxTrack
+        {
+            [DataMember(Name = "title")] public string Title;
+            [DataMember(Name = "artist")] public string Artist;
+            [DataMember(Name = "album")] public string Album;
+            [DataMember(Name = "duration")] public double? Duration;
+        }
+        [DataContract] sealed class MuxMeta
+        {
+            [DataMember(Name = "source")] public MuxSource Source;
+            [DataMember(Name = "level")] public string Level;
+            [DataMember(Name = "instrumental")] public bool Instrumental;
+        }
+        [DataContract] sealed class MuxSource { [DataMember(Name = "name")] public string Name; }
+        [DataContract] sealed class MuxLine
+        {
+            [DataMember(Name = "start")] public long? Start;
+            [DataMember(Name = "text")] public string Text;
+        }
+
+        // The API reports track length in seconds but each line start in milliseconds.
+        // Bad or partial timings should leave a readable plain result.
+        internal static Found ParseMux(string json)
+        {
+            var data = Net.Json<MuxResponse>(json);
+            var track = data?.Track;
+            if (track == null || data.Meta == null || data.Meta.Instrumental || data.Lines == null ||
+                string.IsNullOrWhiteSpace(track.Title) || string.IsNullOrWhiteSpace(track.Artist)) return null;
+            var plain = new List<string>();
+            var timed = new List<string>();
+            bool synced = data.Meta.Level == "line" || data.Meta.Level == "word";
+            long last = -1;
+            foreach (var line in data.Lines)
+            {
+                var text = Regex.Replace(line?.Text ?? "", @"\s+", " ").Trim();
+                if (text.Length == 0)
+                {
+                    if (plain.Count > 0 && plain[plain.Count-1].Length > 0) plain.Add("");
+                    continue;
+                }
+                plain.Add(text);
+                long ms = line.Start ?? -1;
+                if (ms < 0 || ms <= last || ms >= 60000000 || (track.Duration > 0 && ms > (track.Duration + 2.5) * 1000))
+                    synced = false;
+                if (!synced) continue;
+                last = ms;
+                timed.Add(string.Format(CultureInfo.InvariantCulture, "[{0:00}:{1:00}.{2:000}]{3}", ms / 60000, ms / 1000 % 60, ms % 1000, text));
+            }
+            if (plain.Count == 0) return null;
+            return new Found {
+                Source = "lrcmux", Provider = Regex.Replace(data.Meta.Source?.Name ?? "", @"\s+", " ").Trim(),
+                Title = track.Title.Trim(), Artist = track.Artist.Trim(), Album = track.Album ?? "",
+                Duration = Math.Max(0, track.Duration ?? 0), Plain = string.Join("\n", plain).Trim(),
+                Synced = synced && timed.Count >= 2 ? string.Join("\n", timed) : null
+            };
+        }
+
+        static List<Found> Lrcmux(string artist, string title, double duration)
+        {
+            var url = LrcmuxUrl.TrimEnd('/') + "/get?artist=" + Uri.EscapeDataString(artist) +
+                "&title=" + Uri.EscapeDataString(title) + "&format=json&level=line";
+            if (duration > 0) url += "&duration=" + Math.Round(duration).ToString(CultureInfo.InvariantCulture);
+            var result = ParseMux(Net.Get(url, 8000));
+            return result == null ? new List<Found>() : new List<Found> { result };
+        }
+
+        // Cooldowns are isolated to a provider. Other sites can still answer.
+        static readonly Dictionary<string, DateTime> retryAfter = new Dictionary<string, DateTime>();
+        static List<Found> Request(string site, Func<List<Found>> fetch)
+        {
+            lock (retryAfter)
+                if (retryAfter.TryGetValue(site, out var until) && until > DateTime.UtcNow)
+                    throw new InvalidOperationException("Waiting before retrying " + site);
+            try { return fetch(); }
+            catch (WebException e) when (e.Response is HttpWebResponse)
+            {
+                var response = (HttpWebResponse)e.Response;
+                int code = (int)response.StatusCode;
+                if (code == 404) return new List<Found>();
+                if (code == 429 || code == 503)
+                {
+                    string header = response.Headers["Retry-After"];
+                    var next = DateTime.UtcNow.AddMinutes(1);
+                    if (int.TryParse(header, out var seconds) && seconds > 0) next = DateTime.UtcNow.AddSeconds(seconds);
+                    else if (DateTimeOffset.TryParse(header, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date) && date.UtcDateTime > DateTime.UtcNow)
+                        next = date.UtcDateTime;
+                    lock (retryAfter) retryAfter[site] = next;
+                }
+                throw;
+            }
+        }
 
         [DataContract] sealed class OvhResp { [DataMember(Name = "lyrics")] public string Lyrics; }
 
@@ -290,7 +395,7 @@ namespace Aura
             catch (WebException e) when ((e.Response as HttpWebResponse)?.StatusCode == HttpStatusCode.Forbidden)
             {
                 geniusRefused = true;
-                App.Log("lyrics: Genius refuses AURA's searches (403) — using LRCLIB and lyrics.ovh");
+                App.Log("lyrics: Genius refuses AURA's searches (403) — using other sources");
                 return new List<Found>();
             }
             var resp = Net.Json<GeniusResp>(json);
@@ -377,81 +482,124 @@ namespace Aura
             App.Log("lyrics: " + site + " didn't answer: " + why);
         }
 
-        public sealed class Result { public List<Found> Found = new List<Found>(); public bool Offline; public string Query = ""; }
-
-        // searches both sites at once (about 9 seconds at most)
-        public static Result Search(Track t, string query = null)
+        public sealed class Result
         {
-            string title = CleanTitle(t.Title.Length > 0 ? t.Title : Path.GetFileNameWithoutExtension(t.Path));
-            string artist = MainArtist(t.Artist);
-            var queries = new List<string>();
-            if (!string.IsNullOrWhiteSpace(query)) queries.Add(query.Trim());
-            else
+            public List<Found> Found = new List<Found>();
+            public List<string> Failed = new List<string>();
+            public bool Offline;
+            public string Query = "";
+        }
+
+        // Keep accents, punctuation and version matching separate from the shared
+        // Norm() used throughout the library, sync and cover code.
+        static string Key(string value) => Regex.Replace((value ?? "").Normalize(NormalizationForm.FormKD)
+            .ToLowerInvariant(), @"\p{Mn}", "").Replace("’", "'").Trim();
+        static string MatchKey(string value) => Regex.Replace(Key(value), @"[^\p{L}\p{N}]+", " ").Trim();
+        static bool Same(string a, string b) => MatchKey(a).Length > 0 && MatchKey(a) == MatchKey(b);
+        static bool Fits(Found f, double duration) =>
+            duration > 0 && f.Duration > 0 && Math.Abs(f.Duration - duration) <= 2.5;
+
+        static string SongTitle(Track t)
+        {
+            string raw = string.IsNullOrWhiteSpace(t.Title) ? Path.GetFileNameWithoutExtension(t.Path) : t.Title;
+            string cleaned = CleanTitle(raw);
+            return string.IsNullOrWhiteSpace(cleaned) ? (raw ?? "").Trim() : cleaned;
+        }
+        static string SongArtist(Track t) => Same(t.Artist, "Unknown Artist") ? "" : MainArtist(t.Artist);
+        public static string DefaultQuery(Track t) =>
+            SongArtist(t).Length > 0 ? SongArtist(t) + " - " + SongTitle(t) : SongTitle(t);
+
+        // Free-text searches (including lines heard by the transcriber) go only to
+        // full-text sources. Structured searches use the user's corrected tags.
+        public static Result Search(Track t, string query = null, string source = null, bool freeText = false)
+        {
+            string title = SongTitle(t), artist = SongArtist(t);
+            string q = (query ?? "").Trim();
+            bool automatic = q.Length == 0;
+            var pair = Regex.Match(q, @"^(.+?)\s+[-–—]\s+(.+)$");
+            if (!freeText && !automatic && !Same(q, artist + " " + title) && !Same(q, title))
             {
-                var q1 = (artist + " " + title).Trim();
-                if (q1.Length > 0) queries.Add(q1);
-                if (title.Length > 0 && title != q1) queries.Add(title);
+                if (pair.Success) { artist = pair.Groups[1].Value.Trim(); title = pair.Groups[2].Value.Trim(); }
+                else if (artist.Length > 0 && q.StartsWith(artist + " ", StringComparison.OrdinalIgnoreCase)) title = q.Substring(artist.Length + 1).Trim();
+                else title = q;
             }
-            var res = new Result { Query = queries.FirstOrDefault() ?? "" };
+            if (automatic || (!freeText && pair.Success)) q = (artist + " " + title).Trim();
+            var res = new Result { Query = q };
+            if (q.Length == 0) return res;
             var tasks = new List<(string site, Task<List<Found>> task)>();
-            foreach (var q in queries)
+            void Add(string id, string site, Func<List<Found>> work)
             {
-                var qq = q;
-                tasks.Add(("LRCLIB", Task.Run(() => Lrclib(qq))));
-                tasks.Add(("Genius", Task.Run(() => Genius(qq))));
+                if (!string.IsNullOrEmpty(source) && source != id) return;
+                tasks.Add((site, Task.Run(() => Request(site, work))));
             }
-            if (string.IsNullOrWhiteSpace(query) && artist.Length > 0 && title.Length > 0) tasks.Add(("lyrics.ovh", Task.Run(() => Ovh(artist, title))));
-            try { Task.WaitAll(tasks.Select(x => (Task)x.task).ToArray(), 9000); } catch { }
-            int errors = 0;
-            var all = new List<Found>();
+            // Retry a sparse LRCLIB index with the title alone. Serialize these
+            // two requests and avoid delaying any successful search.
+            Add("lrclib", "LRCLIB", () =>
+            {
+                var hits = Lrclib(q);
+                if (hits.Count == 0 && automatic && title.Length > 0 && title != q)
+                {
+                    Thread.Sleep(300);
+                    return Lrclib(title);
+                }
+                return hits;
+            });
+            if (!freeText && artist.Length > 0 && title.Length > 0)
+            {
+                if (!string.IsNullOrEmpty(LrcmuxUrl)) Add("lrcmux", "LRCMux", () => Lrcmux(artist, title, t.Duration));
+                Add("ovh", "lyrics.ovh", () => Ovh(artist, title));
+            }
+            if (!geniusRefused) Add("genius", "Genius", () => Genius(q));
+            try { Task.WaitAll(tasks.Select(x => (Task)x.task).ToArray(), 9000); } catch (AggregateException) { }
+            var best = new Dictionary<string, Found>();
             foreach (var (site, tk) in tasks)
             {
-                if (tk.Status == TaskStatus.RanToCompletion) all.AddRange(tk.Result);
-                else { errors++; LogOnce(site, tk.IsFaulted ? tk.Exception?.GetBaseException().Message : "took too long"); }
+                if (tk.Status != TaskStatus.RanToCompletion)
+                {
+                    res.Failed.Add(site);
+                    LogOnce(site, tk.IsFaulted ? tk.Exception?.GetBaseException().Message : "took too long");
+                    continue;
+                }
+                foreach (var r in tk.Result)
+                {
+                    if (string.IsNullOrWhiteSpace(r.Title) || string.IsNullOrWhiteSpace(r.Artist)) continue;
+                    string key = r.Source + "\u0001" + MatchKey(r.Title) + "\u0001" + MatchKey(r.Artist);
+                    double sc = Same(r.Title, title) ? 2 : Sim(r.Title, title) * 1.7;
+                    sc += artist.Length == 0 ? 0.5 : Same(r.Artist, artist) ? 1 : Sim(r.Artist, artist) * 0.85;
+                    if (r.IsTimed) sc += Fits(r, t.Duration) ? 0.55 : 0.08;
+                    if (t.Duration > 0 && r.Duration > 0) sc -= Math.Min(1.0, Math.Abs(r.Duration - t.Duration) / 30.0);
+                    r.Score = sc;
+                    if (!best.TryGetValue(key, out var old) || r.Score > old.Score) best[key] = r;
+                }
             }
-            double dur = t.Duration;
-            // the same song is often listed several times at different lengths: keep the one closest to this file
-            var best = new Dictionary<string, Found>();
-            foreach (var r in all)
-            {
-                var key = r.Source + "\u0001" + Norm(r.Title) + "\u0001" + Norm(r.Artist);
-                if (!best.TryGetValue(key, out var old)) best[key] = r;
-                else if (dur > 0 && r.Duration > 0 && r.IsTimed && (!old.IsTimed || old.Duration <= 0 || Math.Abs(r.Duration - dur) < Math.Abs(old.Duration - dur))) best[key] = r;
-            }
-            foreach (var r in best.Values)
-            {
-                double sc = Sim(r.Title, title) * 2 + (artist.Length > 0 ? Sim(r.Artist, artist) : 0.5);
-                if (r.IsTimed) sc += 0.3;
-                if (dur > 0 && r.Duration > 0) sc -= Math.Min(1.0, Math.Abs(r.Duration - dur) / 30.0);
-                r.Score = sc;
-            }
-            res.Found = best.Values.OrderByDescending(r => r.Score).Take(10).ToList();
-            // "offline" only when every site failed — no results for an unreleased song isn't being offline
-            res.Offline = errors == tasks.Count;
+            res.Found = best.Values.OrderByDescending(r => r.Score).ToList();
+            res.Offline = tasks.Count > 0 && res.Failed.Count == tasks.Count;
             return res;
         }
 
-        // What AURA saves by itself for a song without lyrics: only a confident title + artist match.
-        public static (string text, string source, bool offline) Pick(Track t)
+        public static (string text, string source, bool offline) Pick(Track t) => Pick(t, out _);
+        internal static (string text, string source, bool offline) Pick(Track t, out bool retry)
         {
-            string title = CleanTitle(t.Title.Length > 0 ? t.Title : Path.GetFileNameWithoutExtension(t.Path));
-            string artist = MainArtist(t.Artist);
+            retry = false;
+            string title = SongTitle(t), artist = SongArtist(t);
             if (title.Length == 0 || artist.Length == 0) return (null, null, false);
             var res = Search(t);
             if (res.Offline) return (null, null, true);
-            double dur = t.Duration;
-            var good = res.Found.Where(r => Sim(r.Title, title) >= 0.9 && ArtistOk(artist, r.Artist)).ToList();
-            var lr = good.Where(r => r.Source == "lrclib" && !string.IsNullOrWhiteSpace(r.Plain)).ToList();
-            // timings only fit when the recording is the same length; a leak or snippet still gets the words
-            var fits = lr.Where(r => r.IsTimed && dur > 0 && r.Duration > 0 && Math.Abs(r.Duration - dur) <= 2.5).OrderBy(r => Math.Abs(r.Duration - dur)).FirstOrDefault();
-            if (fits != null) return (fits.Synced, "LRCLIB", false);
-            if (lr.Count > 0) return (lr[0].Plain, "LRCLIB", false);
-            var ovh = res.Found.FirstOrDefault(r => r.Source == "ovh" && !string.IsNullOrWhiteSpace(r.Plain));
-            if (ovh != null) return (ovh.Plain, "lyrics.ovh", false);
+            // Leave alternate versions for a manual preview. A matching run time
+            // alone is not enough evidence for an automatic save.
+            var good = res.Found.Where(r => Same(r.Title, title) && Same(MainArtist(r.Artist), artist)).ToList();
+            var known = good.Where(r => (r.Source == "lrclib" || r.Source == "lrcmux") && !string.IsNullOrWhiteSpace(r.Plain)).ToList();
+            var fits = known.Where(r => r.IsTimed && Fits(r, t.Duration)).OrderBy(r => Math.Abs(r.Duration - t.Duration)).FirstOrDefault();
+            if (fits != null) return (fits.Synced, fits.SourceName, false);
+            if (known.Count > 0) return (known[0].Plain, known[0].SourceName, false);
+            var ovh = good.FirstOrDefault(r => r.Source == "ovh" && !string.IsNullOrWhiteSpace(r.Plain));
+            if (ovh != null) return (ovh.Plain, ovh.SourceName, false);
             foreach (var r in good.Where(r => r.Source == "genius").Take(2))
             {
-                try { var text = GeniusLyrics(r.Url); if (text.Length >= 40) return (text, "Genius", false); } catch { }
+                try { var text = GeniusLyrics(r.Url); if (text.Length >= 40) return (text, "Genius", false); }
+                catch { retry = true; }
             }
+            retry |= res.Failed.Count > 0;
             return (null, null, false);
         }
     }
@@ -467,6 +615,7 @@ namespace Aura
         {
             this.lib = lib;
             lib.Db.Script(@"CREATE TABLE IF NOT EXISTS found_lyrics (track_id INTEGER PRIMARY KEY, text TEXT, source TEXT, picked INTEGER DEFAULT 0, added REAL);
+CREATE TABLE IF NOT EXISTS lyric_offsets (track_id INTEGER PRIMARY KEY, path TEXT, ms INTEGER);
 CREATE TABLE IF NOT EXISTS lyrics_tried (track_id INTEGER PRIMARY KEY, ts REAL)");
             if (!lib.Db.Rows("PRAGMA table_info(found_lyrics)").Any(r => Conv.S(r[1]) == "words"))
                 lib.Db.Exec("ALTER TABLE found_lyrics ADD COLUMN words TEXT DEFAULT ''");
@@ -489,6 +638,17 @@ CREATE TABLE IF NOT EXISTS lyrics_tried (track_id INTEGER PRIMARY KEY, ts REAL)"
             if (t == null) return null;
             lock (cache) if (cache.TryGetValue(t.Id, out var c)) return c;
             var l = Load(t);
+            if (l != null && l.Timed)
+            {
+                l.OffsetMs = (int)Conv.L(lib.Db.Scalar("SELECT ms FROM lyric_offsets WHERE track_id=? AND path=?", t.Id, t.Path));
+                double delta = l.OffsetMs / 1000.0;
+                if (delta != 0) foreach (var line in l.Lines)
+                {
+                    line.T = Math.Max(0, line.T + delta);
+                    if (line.End >= 0) line.End = Math.Max(0, line.End + delta);
+                    if (line.Words != null) line.Words = line.Words.Select(w => (Math.Max(0, w.t + delta), w.w)).ToList();
+                }
+            }
             lock (cache) { if (cache.Count > 40) cache.Clear(); cache[t.Id] = l; }
             return l;
         }
@@ -520,9 +680,28 @@ CREATE TABLE IF NOT EXISTS lyrics_tried (track_id INTEGER PRIMARY KEY, ts REAL)"
 
         static Lyrics Mark(Lyrics l, bool fromAura) { if (l != null) l.FromAura = fromAura; return l; }
 
-        public void Save(Track t, string text, string source, bool picked, string words = "")
+        // Shift a fresh display copy. The source lyrics and the song file stay intact.
+        public void SetOffset(Track t, int ms)
         {
-            lib.Db.Exec("INSERT OR REPLACE INTO found_lyrics (track_id,text,source,picked,added,words) VALUES (?,?,?,?,?,?)", t.Id, text, source, picked, Library.Now, words ?? "");
+            WriteOffset(t, ms);
+            Forget(t.Id);
+            Changed?.Invoke(t.Id);
+        }
+
+        void WriteOffset(Track t, int ms)
+        {
+            ms = Math.Max(-15000, Math.Min(15000, ms));
+            if (ms == 0) lib.Db.Exec("DELETE FROM lyric_offsets WHERE track_id=?", t.Id);
+            else lib.Db.Exec("INSERT OR REPLACE INTO lyric_offsets (track_id,path,ms) VALUES (?,?,?)", t.Id, t.Path, ms);
+        }
+
+        public void Save(Track t, string text, string source, bool picked, string words = "", int offsetMs = 0)
+        {
+            lib.Db.Tx(() =>
+            {
+                lib.Db.Exec("INSERT OR REPLACE INTO found_lyrics (track_id,text,source,picked,added,words) VALUES (?,?,?,?,?,?)", t.Id, text, source, picked, Library.Now, words ?? "");
+                WriteOffset(t, offsetMs);
+            });
             Forget(t.Id);
             Changed?.Invoke(t.Id);
         }
@@ -531,8 +710,7 @@ CREATE TABLE IF NOT EXISTS lyrics_tried (track_id INTEGER PRIMARY KEY, ts REAL)"
         {
             lib.Db.Exec("DELETE FROM found_lyrics WHERE track_id=?", t.Id);
             lib.Db.Exec("INSERT OR REPLACE INTO lyrics_tried (track_id,ts) VALUES (?,?)", t.Id, Library.Now);   // don't look again by itself
-            Forget(t.Id);
-            Changed?.Invoke(t.Id);
+            SetOffset(t, 0);
         }
 
         // ---------- looking by itself ----------
@@ -552,8 +730,12 @@ CREATE TABLE IF NOT EXISTS lyrics_tried (track_id INTEGER PRIMARY KEY, ts REAL)"
 
         public void Nudge() => wake.Set();
 
+        // A partial outage must not turn a missing result into a permanent miss.
+        readonly Dictionary<long, DateTime> retryAt = new Dictionary<long, DateTime>();
+
         public void TryAllAgain()
         {
+            lock (retryAt) retryAt.Clear();
             lib.Db.Exec("DELETE FROM lyrics_tried");
             Auto.Offline = false;
             wake.Set();
@@ -568,6 +750,11 @@ CREATE TABLE IF NOT EXISTS lyrics_tried (track_id INTEGER PRIMARY KEY, ts REAL)"
         List<Track> Waiting()
         {
             var tried = new HashSet<long>(lib.Db.Rows("SELECT track_id FROM lyrics_tried").Select(r => Conv.L(r[0])));
+            lock (retryAt)
+            {
+                var now = DateTime.UtcNow;
+                foreach (var pair in retryAt) if (pair.Value > now) tried.Add(pair.Key);
+            }
             return Without().Where(t => !tried.Contains(t.Id) && t.Artist.Trim().Length > 0).OrderByDescending(t => t.Plays).ThenByDescending(t => t.Added).ToList();
         }
 
@@ -589,22 +776,36 @@ CREATE TABLE IF NOT EXISTS lyrics_tried (track_id INTEGER PRIMARY KEY, ts REAL)"
                     if (next == null) { Auto.Running = false; Post(() => AutoProgress?.Invoke()); wake.WaitOne(60000); continue; }
                     Auto.Running = true; Auto.Current = next.Name;
                     Post(() => AutoProgress?.Invoke());
-                    var (text, source, offline) = LyricsOnline.Pick(next);
+                    string artist = next.Artist, title = next.Title, path = next.Path;
+                    var (text, source, offline) = LyricsOnline.Pick(next, out var retry);
                     if (offline)
                     {
                         if (++fails >= 3) { Auto.Offline = true; Auto.Running = false; Post(() => AutoProgress?.Invoke()); wake.WaitOne(10 * 60 * 1000); fails = 0; Auto.Offline = false; }
+                        else Thread.Sleep(1500);
                         continue;
                     }
                     fails = 0;
-                    if (text != null && !HasFound(next.Id))
+                    var current = lib.Get(next.Id);
+                    if (!enabled() || current == null || current.HasLyrics || current.Artist != artist || current.Title != title || current.Path != path)
+                        continue;
+                    if (text == null && retry)
                     {
-                        lib.Db.Exec("INSERT OR IGNORE INTO found_lyrics (track_id,text,source,picked,added) VALUES (?,?,?,0,?)", next.Id, text, source, Library.Now);
+                        lock (retryAt) retryAt[next.Id] = DateTime.UtcNow.AddMinutes(15);
+                        Thread.Sleep(1500);
+                        continue;
+                    }
+                    lock (retryAt) retryAt.Remove(next.Id);
+                    // Do not undo a selection or explicit removal made while a request was running.
+                    if (text != null && lib.Db.Exec(@"INSERT OR IGNORE INTO found_lyrics (track_id,text,source,picked,added)
+                        SELECT ?,?,?,0,? WHERE NOT EXISTS (SELECT 1 FROM lyrics_tried WHERE track_id=?)",
+                        next.Id, text, source, Library.Now, next.Id) > 0)
+                    {
                         Forget(next.Id);
                         Auto.Found++;
                         var id = next.Id;
                         Post(() => Changed?.Invoke(id));
                     }
-                    lib.Db.Exec("INSERT OR REPLACE INTO lyrics_tried (track_id,ts) VALUES (?,?)", next.Id, Library.Now);
+                    lib.Db.Exec("INSERT OR IGNORE INTO lyrics_tried (track_id,ts) VALUES (?,?)", next.Id, Library.Now);
                     Auto.Done++;
                     Post(() => AutoProgress?.Invoke());
                     Thread.Sleep(1500);     // go easy on the lyric sites

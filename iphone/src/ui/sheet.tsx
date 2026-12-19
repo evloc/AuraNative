@@ -1,7 +1,7 @@
 // Menus that slide up from the bottom (a song's options, picking a playlist) and a box for
 // typing a name. One of each lives at the top of the app; any screen can open them.
 import { BlurView } from "expo-blur";
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Animated, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -51,44 +51,61 @@ function MenuSheet({ spec }: { spec: SheetSpec | null }) {
   const ins = useSafeAreaInsets();
   const [y] = useState(() => new Animated.Value(400));
   const [shown, setShown] = useState<SheetSpec | null>(null);
+  const pending = useRef<(() => void) | null>(null);
+  const finish = () => {
+    const action = pending.current;
+    pending.current = null;
+    if (!sheet) action?.();
+  };
   useEffect(() => {
     // kept on screen until the slide-down finishes
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (spec) { setShown(spec); y.setValue(400); Animated.spring(y, { toValue: 0, useNativeDriver: Platform.OS !== "web", bounciness: 4, speed: 18 }).start(); }
-    else if (shown) Animated.timing(y, { toValue: 600, duration: 180, useNativeDriver: Platform.OS !== "web" }).start(() => setShown(null));
+    if (spec) { pending.current = null; setShown(spec); y.setValue(400); Animated.spring(y, { toValue: 0, useNativeDriver: Platform.OS !== "web", bounciness: 4, speed: 18 }).start(); }
+    else if (shown) Animated.timing(y, { toValue: 600, duration: 180, useNativeDriver: Platform.OS !== "web" }).start(({ finished }) => {
+      if (!finished || sheet) return;
+      setShown(null);
+      if (Platform.OS !== "ios") finish();
+    });
   }, [spec]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!shown) return null;
-  const pick = (it: SheetItem) => { closeSheet(); setTimeout(it.onPress, 120); };
+  // On iOS wait for the native sheet to dismiss before opening an alert or route.
+  // Keep Modal mounted while visible changes to false so onDismiss can fire.
+  const pick = (it: SheetItem) => {
+    if (pending.current || !sheet || sheet !== shown) return;
+    pending.current = it.onPress;
+    closeSheet();
+  };
   return (
-    <Modal transparent visible animationType="fade" onRequestClose={closeSheet} statusBarTranslucent>
-      <Pressable style={StyleSheet.absoluteFill} onPress={closeSheet}>
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0,0,0,0.55)" }]} />
-      </Pressable>
-      <Animated.View style={[ss.sheet, { paddingBottom: ins.bottom + 10, transform: [{ translateY: y }] }]}>
-        <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} />
-        <View style={ss.handle} />
-        {shown.title ? (
-          <View style={ss.head}>
-            {shown.cover !== undefined ? <Cover uri={shown.cover || undefined} size={52} radius={10} accent={shown.accent} round={shown.round} style={{ marginRight: 14 }} /> : null}
-            <View style={{ flex: 1 }}>
-              <Text style={[F.h3, { color: C.text }]} numberOfLines={1}>{shown.title}</Text>
-              {shown.sub ? <Text style={[F.small, { color: C.sub, marginTop: 2 }]} numberOfLines={1}>{shown.sub}</Text> : null}
-            </View>
-          </View>
-        ) : null}
-        <ScrollView style={{ maxHeight: 460 }} bounces={false}>
-          {shown.items.map((it, i) => (
-            <Tap key={i} onPress={() => pick(it)} scale={0.98} style={ss.item}>
-              <Icon name={it.icon} size={21} color={it.danger ? C.danger : it.on ? (shown.accent || C.accent) : C.text} style={{ width: 30 }} />
+    <Modal transparent visible={!!shown} animationType="fade" onRequestClose={closeSheet} onDismiss={finish} statusBarTranslucent>
+      {shown && <>
+        <Pressable style={StyleSheet.absoluteFill} onPress={closeSheet}>
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0,0,0,0.55)" }]} />
+        </Pressable>
+        <Animated.View style={[ss.sheet, { paddingBottom: ins.bottom + 10, transform: [{ translateY: y }] }]}>
+          <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} />
+          <View style={ss.handle} />
+          {shown.title ? (
+            <View style={ss.head}>
+              {shown.cover !== undefined ? <Cover uri={shown.cover || undefined} size={52} radius={10} accent={shown.accent} round={shown.round} style={{ marginRight: 14 }} /> : null}
               <View style={{ flex: 1 }}>
-                <Text style={[F.body, { color: it.danger ? C.danger : C.text, fontSize: 16 }]}>{it.label}</Text>
-                {it.sub ? <Text style={[F.small, { color: C.faint, marginTop: 1 }]}>{it.sub}</Text> : null}
+                <Text style={[F.h3, { color: C.text }]} numberOfLines={1}>{shown.title}</Text>
+                {shown.sub ? <Text style={[F.small, { color: C.sub, marginTop: 2 }]} numberOfLines={1}>{shown.sub}</Text> : null}
               </View>
-              {it.on ? <Icon name="checkmark" size={20} color={shown.accent || C.accent} /> : null}
-            </Tap>
-          ))}
-        </ScrollView>
-      </Animated.View>
+            </View>
+          ) : null}
+          <ScrollView style={{ maxHeight: 460 }} bounces={false}>
+            {shown.items.map((it, i) => (
+              <Tap key={i} onPress={() => pick(it)} scale={0.98} style={ss.item}>
+                <Icon name={it.icon} size={21} color={it.danger ? C.danger : it.on ? (shown.accent || C.accent) : C.text} style={{ width: 30 }} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[F.body, { color: it.danger ? C.danger : C.text, fontSize: 16 }]}>{it.label}</Text>
+                  {it.sub ? <Text style={[F.small, { color: C.faint, marginTop: 1 }]}>{it.sub}</Text> : null}
+                </View>
+                {it.on ? <Icon name="checkmark" size={20} color={shown.accent || C.accent} /> : null}
+              </Tap>
+            ))}
+          </ScrollView>
+        </Animated.View>
+      </>}
     </Modal>
   );
 }

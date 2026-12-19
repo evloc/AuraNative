@@ -1,95 +1,152 @@
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, FlatList, Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { fmtTime } from "@/lib/groups";
 import { say } from "@/lib/jobs";
-import { Found, bareTitle, saveFound, searchLyrics } from "@/lib/lyrics";
-import { useSong } from "@/lib/store";
-import { Icon, IconBtn, Tap, useAccent } from "@/ui/kit";
-import { C, F, R, alpha } from "@/ui/theme";
+import { Found, Provider, defaultQuery, providers, saveFound, searchLyrics, targetFor, timeFits } from "@/lib/lyrics";
+import { getSong, useSong } from "@/lib/store";
+import { Chip, Icon, IconBtn, Tap, useAccent } from "@/ui/kit";
+import { C, F, R, alpha, onColor } from "@/ui/theme";
+
+type Status = Awaited<ReturnType<typeof searchLyrics>>;
+const empty: Status = { hits: [], waiting: [], failed: [] };
 
 export default function FindLyrics() {
   const ins = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const song = useSong(id);
   const accent = useAccent();
-  const [q, setQ] = useState(song ? `${song.artist === "Unknown Artist" ? "" : song.artist} ${bareTitle(song.title)}`.trim() : "");
-  const [list, setList] = useState<Found[] | null>(null);
-  const [err, setErr] = useState("");
-  const [open, setOpen] = useState<number | null>(null);
-  const run = useRef(0);
+  const [q, setQ] = useState(song ? defaultQuery(song) : "");
+  const [searched, setSearched] = useState(q);
+  const [result, setResult] = useState<Status>(empty);
+  const [filter, setFilter] = useState<Provider | "All">("All");
+  const [open, setOpen] = useState<string | null>(null);
+  const running = useRef<AbortController | null>(null);
 
-  const go = async () => {
-    const no = ++run.current;
-    setList(null); setErr("");
-    try {
-      const r = await searchLyrics(q);
-      if (run.current !== no) return;
-      // ones close to the song's length (and timed ones) first
-      const d = song?.duration ?? 0;
-      r.sort((a, b) => (b.synced ? 1 : 0) - (a.synced ? 1 : 0) || (d ? Math.abs(a.duration - d) - Math.abs(b.duration - d) : 0));
-      setList(r);
-    } catch {
-      if (run.current === no) { setErr("Couldn't reach LRCLIB. Check your internet."); setList([]); }
-    }
-  };
-  // the search starts as soon as the window opens
-  // eslint-disable-next-line react-hooks/set-state-in-effect, react-hooks/exhaustive-deps
-  useEffect(() => { void go(); }, []);
+  function go() {
+    if (!song || !q.trim()) return;
+    Keyboard.dismiss();
+    running.current?.abort();
+    const controller = new AbortController();
+    running.current = controller;
+    setSearched(q.trim());
+    setOpen(null);
+    setFilter("All");
+    void searchLyrics(song, q, controller.signal, (s) => {
+      if (!controller.signal.aborted) setResult(s);
+    });
+  }
+  // Reopen on track change only. Playback updates must not restart searches.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    go();
+    return () => running.current?.abort();
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!song) return null;
+  const hasArtist = !!targetFor(song, searched).artist;
+  const visible = result.hits.filter(f => filter === "All" || f.provider === filter);
+  const waiting = result.waiting.length > 0;
+  const unavailable = result.failed.length > 0;
+  const choose = (item: Found, plainOnly = false) => {
+    const save = () => {
+      if (!getSong(id)) return;
+      running.current?.abort();
+      saveFound(id, item, plainOnly);
+      say("Lyrics saved from " + item.source);
+      router.back();
+    };
+    if (getSong(id)?.lyrics) {
+      Alert.alert("Replace saved lyrics?", "This replaces this song’s lyrics and resets its timing adjustment.", [
+        { text: "Cancel", style: "cancel" }, { text: "Replace", onPress: save },
+      ]);
+    } else save();
+  };
+  const hint = !hasArtist ? "Use Artist - Title to include all sources." :
+    filter !== "All" && !visible.length ? "Try All to see results from other sources." :
+    "Try fewer words or correct the artist and title. You can also paste lyrics in Edit info.";
+
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
-      <View style={[ls.head, { paddingTop: 14 }]}>
+      <View style={ls.head}>
         <View style={{ flex: 1 }}>
           <Text style={[F.h2, { color: C.text }]}>Find lyrics</Text>
-          <Text style={[F.small, { color: C.sub, marginTop: 2 }]} numberOfLines={1}>{song.title}{song.duration ? ` · ${fmtTime(song.duration)}` : ""}</Text>
+          <Text style={[F.small, { color: C.sub, marginTop: 2 }]} numberOfLines={1}>{song.title}{song.duration ? " · " + fmtTime(song.duration) : ""}</Text>
         </View>
         <IconBtn name="close" onPress={() => router.back()} bg={alpha("#FFFFFF", 0.08)} />
       </View>
       <View style={ls.search}>
-        <Icon name="search" size={17} color={C.faint} />
-        <TextInput value={q} onChangeText={setQ} onSubmitEditing={() => void go()} returnKeyType="search" style={ls.input} placeholderTextColor={C.faint} keyboardAppearance="dark" selectionColor={accent} autoCorrect={false} />
+        <TextInput value={q} onChangeText={setQ} onSubmitEditing={go} returnKeyType="search" placeholder="Artist - Title"
+          style={ls.input} placeholderTextColor={C.faint} keyboardAppearance="dark" selectionColor={accent} autoCorrect={false} />
+        <Tap onPress={go} hitSlop={10} disabled={!q.trim()}><Icon name="search" size={21} color={accent} /></Tap>
+      </View>
+      <View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={ls.chips}>
+          {(["All", ...providers] as const).map(p => <Chip key={p} label={p} on={filter === p} accent={accent} onPress={() => setFilter(p)} />)}
+        </ScrollView>
+      </View>
+      <View style={ls.status}>
+        {waiting && <ActivityIndicator color={accent} size="small" />}
+        <Text style={[F.small, { color: C.sub, flex: 1 }]}>
+          {waiting ? "Searching " + result.waiting.join(", ") + "…" :
+            unavailable ? "Unavailable · " + result.failed.join(", ") :
+            !hasArtist ? "Use Artist - Title to search all sources." :
+            visible.length ? "Tap a result to preview the words." : "No matches"}
+        </Text>
+        {!waiting && unavailable && <Tap onPress={go} hitSlop={10}><Text style={[F.body, { color: accent }]}>Retry</Text></Tap>}
       </View>
       <FlatList
-        data={list ?? []}
-        keyExtractor={(f) => String(f.id)}
+        data={visible} keyExtractor={(f) => f.id} keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: ins.bottom + 30 }}
-        ListEmptyComponent={list === null ? <ActivityIndicator color={C.sub} style={{ marginTop: 30 }} /> :
-          <Text style={[F.body, { color: C.sub, textAlign: "center", marginTop: 30, paddingHorizontal: 30 }]}>{err || "Nothing found on LRCLIB. Try fewer words (just the song name), or type the lyrics yourself from Edit info."}</Text>}
-        renderItem={({ item }) => (
-          <View style={ls.card}>
-            <Tap onPress={() => setOpen(open === item.id ? null : item.id)} scale={0.99} style={{ flexDirection: "row", alignItems: "center" }}>
-              <View style={{ flex: 1 }}>
-                <Text style={[F.body, { color: C.text, fontWeight: "700" }]} numberOfLines={1}>{item.title}</Text>
-                <Text style={[F.small, { color: C.sub, marginTop: 2 }]} numberOfLines={1}>{[item.artist, item.album, item.duration ? fmtTime(item.duration) : ""].filter(Boolean).join(" · ")}</Text>
-              </View>
-              <View style={[ls.tag, { backgroundColor: item.synced ? alpha(accent, 0.2) : alpha("#FFFFFF", 0.08) }]}>
-                <Text style={{ color: item.synced ? accent : C.sub, fontSize: 11, fontWeight: "800" }}>{item.synced ? "TIMED" : "PLAIN"}</Text>
-              </View>
-            </Tap>
-            {open === item.id ? (
-              <Text style={[F.small, { color: C.sub, marginTop: 10, lineHeight: 19 }]} numberOfLines={10}>
-                {(item.plain ?? item.synced ?? "").replace(/\[[\d:.]+\]\s?/g, "")}
-              </Text>
-            ) : null}
-            <Tap onPress={() => { saveFound(song.id, item); say("Lyrics saved"); router.back(); }} style={[ls.use, { backgroundColor: accent }]}>
-              <Text style={{ color: "#fff", fontWeight: "800" }}>Use these</Text>
-            </Tap>
-          </View>
-        )}
+        ListEmptyComponent={waiting ? undefined : <Text style={[F.body, ls.empty]}>{hint}</Text>}
+        renderItem={({ item }) => {
+          const selected = open === item.id;
+          const off = !!(item.synced && item.duration && song.duration && !timeFits(song, item));
+          return (
+            <View style={[ls.card, selected && { borderColor: alpha(accent, 0.7) }]}>
+              <Tap onPress={() => setOpen(selected ? null : item.id)} scale={0.99} style={ls.row}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[F.small, { color: accent, fontWeight: "700" }]} numberOfLines={1}>{item.source}</Text>
+                  <Text style={[F.body, { color: C.text, fontWeight: "700", marginTop: 4 }]} numberOfLines={1}>{item.title}</Text>
+                  <Text style={[F.small, { color: C.sub, marginTop: 2 }]} numberOfLines={2}>
+                    {[item.artist, item.album, item.duration ? fmtTime(item.duration) : ""].filter(Boolean).join(" · ")}
+                  </Text>
+                </View>
+                <View style={[ls.tag, { backgroundColor: item.synced ? alpha(accent, 0.16) : C.bg }]}>
+                  <Text style={{ color: item.synced ? accent : C.sub, fontSize: 11, fontWeight: "800" }}>{item.synced ? "TIMED" : "PLAIN"}</Text>
+                </View>
+                <Icon name={selected ? "chevron-up" : "chevron-down"} size={16} color={C.sub} />
+              </Tap>
+              {off && <Text style={[F.small, { color: "#FFBD78", marginTop: 8 }]}>Different length · Timing may drift.</Text>}
+              {selected && <>
+                <Text style={[F.body, ls.preview]} numberOfLines={10}>{item.plain}</Text>
+                <View style={[ls.row, { flexWrap: "wrap" }]}>
+                  <Tap onPress={() => choose(item)} style={[ls.use, { backgroundColor: accent }]}>
+                    <Text style={{ color: onColor(accent), fontWeight: "800" }}>{item.synced ? "Use timed lyrics" : "Use these lyrics"}</Text>
+                  </Tap>
+                  {item.synced && <Tap onPress={() => choose(item, true)} style={ls.use}><Text style={{ color: C.text }}>Words only</Text></Tap>}
+                </View>
+              </>}
+            </View>
+          );
+        }}
       />
     </View>
   );
 }
 
 const ls = StyleSheet.create({
-  head: { flexDirection: "row", alignItems: "center", paddingHorizontal: 18, paddingBottom: 10 },
-  search: { flexDirection: "row", alignItems: "center", height: 44, borderRadius: R.md, backgroundColor: C.surface, paddingHorizontal: 12, marginHorizontal: 16, marginBottom: 10, borderWidth: StyleSheet.hairlineWidth, borderColor: C.hair },
-  input: { flex: 1, color: C.text, fontSize: 16, marginLeft: 8, height: 44 },
-  card: { marginHorizontal: 16, marginTop: 10, padding: 14, borderRadius: R.lg, backgroundColor: C.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: C.hair },
-  tag: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, marginLeft: 10 },
-  use: { alignSelf: "flex-start", marginTop: 12, height: 34, paddingHorizontal: 16, borderRadius: 17, alignItems: "center", justifyContent: "center" },
+  head: { flexDirection: "row", alignItems: "center", paddingHorizontal: 18, paddingTop: 14, paddingBottom: 10 },
+  search: { flexDirection: "row", alignItems: "center", height: 46, borderRadius: R.md, backgroundColor: C.surface, paddingHorizontal: 14, marginHorizontal: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: C.hair },
+  input: { flex: 1, color: C.text, fontSize: 16, marginRight: 10, height: 44 },
+  chips: { gap: 7, paddingHorizontal: 16, paddingVertical: 12 },
+  status: { minHeight: 24, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 18 },
+  row: { flexDirection: "row", alignItems: "center", gap: 8 },
+  card: { marginHorizontal: 16, marginTop: 10, padding: 14, borderRadius: R.lg, backgroundColor: C.surface, borderWidth: 1, borderColor: C.hair },
+  tag: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 6 },
+  empty: { color: C.sub, textAlign: "center", marginTop: 30, paddingHorizontal: 30 },
+  preview: { color: C.text, marginVertical: 16, lineHeight: 24 },
+  use: { paddingHorizontal: 14, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: C.bg },
 });

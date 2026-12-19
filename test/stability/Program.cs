@@ -80,6 +80,7 @@ namespace Aura {
                 Db.BackupIfDue(db);
                 using(var prev=new Db(backup+".previous",true)) Check(Convert.ToInt64(prev.Scalar("SELECT count(*) FROM tracks"))==1,"prior backup kept");
                 using(var current=new Db(backup,true)) Check(Convert.ToInt64(current.Scalar("SELECT count(*) FROM tracks"))==2,"latest backup verified");
+                LyricsChecks.Run(dir, Check);
                 Console.WriteLine(passed+" desktop checks passed");
             } finally { Directory.Delete(dir,true); }
         }

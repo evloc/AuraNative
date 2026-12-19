@@ -1,6 +1,6 @@
 {
   "name": "aura-iphone",
-  "version": "1.0.7",
+  "version": "1.1.0",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/ui": "~58.0.25",
@@ -57,9 +57,11 @@
     "web": "expo start --web",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx test/logic.test.ts && node --import tsx test/stability.test.ts",
+    "test": "node --import tsx test/logic.test.ts && node --import tsx test/stability.test.ts && npm run test:lyrics && npm run test:smart",
     "postinstall": "patch-package",
-    "test:stability": "node --import tsx test/stability.test.ts"
+    "test:stability": "node --import tsx test/stability.test.ts",
+    "test:smart": "node --import tsx test/smartLibrary.test.ts && node --import tsx test/recognition.test.ts && node --import tsx test/lyricSync.test.ts",
+    "test:lyrics": "node --import tsx test/lyrics.test.ts"
   },
   "private": true
 }

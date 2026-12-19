@@ -21,6 +21,7 @@ export type Song = {
   lyrics?: string;            // plain lines, or timed .lrc text
   lyricsFrom?: string;        // where they came from
   lyricsChecked?: number;     // when AURA last looked online and found none
+  lyricOffset?: number; // seconds to delay the display for this recording
   tagsRead?: boolean;
 };
 

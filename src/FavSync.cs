@@ -247,6 +247,7 @@ namespace Aura
         [DataMember(Name = "plays", EmitDefaultValue = false)] public List<PlayItem> Plays;
         [DataMember(Name = "lists", EmitDefaultValue = false)] public List<ListItem> Lists;
         [DataMember(Name = "offer", EmitDefaultValue = false)] public OfferMsg Offer;
+        [DataMember(Name = "lyrics", EmitDefaultValue = false)] public LyricTransfer Lyrics;
         [DataMember(Name = "done", EmitDefaultValue = false)] public List<string> Done;
         [DataMember(Name = "failed", EmitDefaultValue = false)] public List<string> Failed;
     }
@@ -322,6 +323,10 @@ namespace Aura
         public volatile string PairError;
 
         public event Action Changed;            // for the window (on its thread)
+        public event Action<string, LyricTransfer> LyricsReceived;
+        // A fresh session starts on sign-in, pairing or disconnect. Dialogs opened
+        // under an old session must not be able to send to a new one.
+        public object Session => st;
         public event Action<string, string, List<string>, List<string>> Got;     // a phone got songs: (from, offer id, done, failed)
         public bool Paired => secret != null;
         public string Account => st.Account ?? "";
@@ -677,7 +682,8 @@ namespace Aura
                     var m = whole == null ? null : Parse(SyncLock.Open(key, whole));
                     if (m != null) msgs.Add(m);
                 }
-                var outgoing = (List<SyncMsg>)onUiWait(() => Process(msgs, lastId));
+                var outgoing = (List<SyncMsg>)onUiWait(() => ReferenceEquals(secret, key) ? Process(msgs, lastId) : null);
+                if (outgoing == null) return;
                 foreach (var m in outgoing)
                     foreach (var part in SyncLock.Split(SyncLock.Seal(key, Together.Json(m))))
                         Write(topic, part);
@@ -749,6 +755,14 @@ namespace Aura
                             }
                             break;
                         case "ask": pendingFull = true; break;
+                        case "lyrics":
+                            if (!string.IsNullOrEmpty(m.From) && m.Lyrics?.Valid == true)
+                            {
+                                // Show the review prompt outside the sync lock and worker's UI wait.
+                                var session = Session;
+                                onUi(() => { if (Session == session) LyricsReceived?.Invoke(m.Name, m.Lyrics); });
+                            }
+                            break;
                         case "got": if (m.Id != null) { var (f, id, d, fl) = (m.From, m.Id, m.Done ?? new List<string>(), m.Failed ?? new List<string>()); Got?.Invoke(f, id, d, fl); } break;
                         case "bye": if (m.From != null) peers.Remove(m.From); break;
                     }
@@ -837,9 +851,14 @@ namespace Aura
         }
 
         // send a note to your other devices (Send to iPhone uses this)
-        public void Tell(SyncMsg m)
+        public void Tell(SyncMsg m, object session = null)
         {
-            byte[] key; lock (gate) key = secret;
+            byte[] key;
+            lock (gate)
+            {
+                if (session != null && (session != Session || !Paired)) throw new InvalidOperationException("Sync account changed.");
+                key = secret;
+            }
             if (key == null) return;
             foreach (var part in SyncLock.Split(SyncLock.Seal(key, Together.Json(Stamp(m))))) Write(SyncLock.Topic(key), part);
         }

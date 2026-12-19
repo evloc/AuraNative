@@ -1,3 +1,9 @@
+# AURA Native 0.6.0
+
+Start with [Smart Library](SMART-LIBRARY.md) for installation, audio identification, tag and artwork review, and sharing lyrics with AURA for iPhone 1.1.0. Both releases include the earlier stability and lyrics updates.
+
+See [the lyrics update](LYRICS-UPDATE.md) for installation, rescanning and timing controls.
+
 > **AURA for iPhone** is in the [`iphone`](iphone/) folder — its own app, built separately
 > (tags `iphone-v…`), so it never touches the Windows app. See [iphone/README.md](iphone/README.md).
 
@@ -140,7 +146,7 @@
   drawing by itself. Covers are prepared once per size, so lists scroll smoothly.
 - **Lyrics from everywhere** — lyrics already in your songs (including the
   timings and word timings the first AURA saves), a `.lrc` file next to the
-  song, or found online. AURA looks on LRCLIB, Genius and lyrics.ovh by itself for songs
+  song, or found online. AURA checks LRCLIB, LRCMux, Genius and lyrics.ovh for songs
   without lyrics and only keeps a match when the title and artist both agree;
   **Find lyrics** lets you search and pick yourself. Found lyrics are saved in
   AURA — your music files aren't changed.

@@ -284,13 +284,26 @@ namespace Aura
                 Theme.Write(g, "No lyrics for this song yet", Theme.Font(22, FontStyle.Bold), Theme.Text, new RectangleF(lyricsArea.X, lyricsArea.Y + Theme.F(20), lyricsArea.Width, Theme.F(32)));
                 string why = t.Artist.Trim().Length == 0 ? "Give it an artist tag and AURA can look for them online. Or press Find lyrics to search yourself."
                     : shell.Prefs.AutoLyrics ? "AURA looks online by itself for songs without lyrics. Unreleased songs often aren't online anywhere — press Find lyrics to search yourself."
-                    : "Press Find lyrics to look online (LRCLIB and Genius).";
+                    : "Press Find lyrics to compare results from LRCLIB, LRCMux, lyrics.ovh and Genius.";
                 Theme.Write(g, why, Theme.Font(14.5f), Theme.Sub, new RectangleF(lyricsArea.X, lyricsArea.Y + Theme.F(60), Math.Min(lyricsArea.Width, Theme.F(520)), Theme.F(80)), Theme.Wrap);
                 Pill(g, "find2", lyricsArea.X, lyricsArea.Y + Theme.F(150), "Find lyrics", () => shell.FindLyrics(t), true, "search", 40);
                 return;
             }
             string note = l.Source + (l.ByWord ? "  ·  word by word" : l.Timed ? "  ·  timed" : "  ·  not timed");
-            Theme.Write(g, note, Theme.Font(12.5f), Theme.Faint, new RectangleF(lyricsArea.X + tabsW, hy, lyricsArea.Width - tabsW - Theme.F(130), Theme.F(22)));
+            float right = lyricsArea.Right - Theme.F(l.FromAura ? 108 : 0);
+            if (l.Timed)
+            {
+                string label = l.OffsetMs == 0 ? "Timing" : (l.OffsetMs / 1000.0).ToString("+0.00;-0.00") + "s";
+                var timing = new RectangleF(right - Theme.F(70), hy, Theme.F(70), Theme.F(22));
+                if (timing.X >= lyricsArea.X + tabsW)
+                {
+                    Theme.Write(g, label, Theme.Font(12.5f), Hover("timing") ? Theme.Text : Theme.AccentText, timing, Theme.Right);
+                    AddHit("timing", timing, () => TimingMenu(t, l.OffsetMs), "Adjust lyric timing for this song");
+                    right = timing.X - Theme.F(8);
+                }
+            }
+            if (right > lyricsArea.X + tabsW + Theme.F(20))
+                Theme.Write(g, note, Theme.Font(12.5f), Theme.Faint, new RectangleF(lyricsArea.X + tabsW, hy, right - lyricsArea.X - tabsW, Theme.F(22)));
             if (l.FromAura)
             {
                 var f = Theme.Font(12.5f);
@@ -303,6 +316,19 @@ namespace Aura
             pane.Stage = false;
             pane.Glow = Theme.Mix(Theme.AccentTarget, Color.White, 0.4f);
             pane.Draw(g, lyricsArea, shell.Player.SmoothPosition, this, sec => shell.Player.Seek(sec));
+        }
+
+        void TimingMenu(Track t, int ms)
+        {
+            var menu = Menus.New();
+            void Shift(string text, int value) => menu.Items.Add(Menus.Item(text, () => shell.Lyrics.SetOffset(t, value)));
+            Shift("Earlier by 1 second", ms - 1000);
+            Shift("Earlier by 0.25 seconds", ms - 250);
+            Shift("Later by 0.25 seconds", ms + 250);
+            Shift("Later by 1 second", ms + 1000);
+            menu.Items.Add(new ToolStripSeparator());
+            Shift("Reset timing", 0);
+            menu.Show(Cursor.Position);
         }
 
         // in a Listen together room: the room's song, its cover and lyrics (no versions, waveform or rating:

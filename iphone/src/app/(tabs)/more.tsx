@@ -6,8 +6,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { fileExists } from "@/lib/files";
 import { artistsOf, fmtLong } from "@/lib/groups";
 import { fillAccents, findLostFiles, pickAndImport, readTags } from "@/lib/importer";
-import { autoFind } from "@/lib/lyrics";
-import { say, setJob } from "@/lib/jobs";
+import { useLyricScan, scanLyrics } from "@/lib/lyricScan";
+import { say } from "@/lib/jobs";
 import { useSync } from "@/lib/favSync";
 import { useOffers } from "@/lib/receive";
 import { usePlayer } from "@/lib/player";
@@ -40,18 +40,7 @@ export default function More() {
     return { plays, time, week, top };
   }, [songs, history, opened]);
 
-  const lyricsForAll = async () => {
-    const todo = getState().songs.filter((s) => !s.lyrics);
-    if (!todo.length) { say("Every song has lyrics"); return; }
-    let found = 0;
-    for (let i = 0; i < todo.length; i++) {
-      setJob({ label: "Finding lyrics", done: i, total: todo.length });
-      await autoFind(todo[i].id);
-      if (getState().byId.get(todo[i].id)?.lyrics) found++;
-    }
-    setJob(null);
-    say(`Found lyrics for ${found} of ${todo.length} songs`);
-  };
+  const scan = useLyricScan();
 
   // songs whose file isn't on the phone (they can't play)
   const checkFiles = () => {
@@ -93,9 +82,12 @@ export default function More() {
         <SectionTitle title="Your music" />
         <View style={ms.group}>
           <Item icon="add-circle-outline" label="Add songs" sub="From the Files app or iCloud Drive (pick .lrc files too for lyrics)" onPress={() => void pickAndImport()} accent={accent} />
+          <Item icon="sparkles-outline" label="Smart Library" sub="Review missing song details, identify tracks and find covers" onPress={() => router.push("/smart-library")} accent={accent} />
           <Item icon="checkmark-circle-outline" label="Check song files" sub="Finds songs whose file isn't on this phone (they can't play)" onPress={checkFiles} accent={accent} />
           <Item icon="refresh" label="Read song info again" sub="Titles, artists, albums and covers from inside the files" onPress={() => void readTags(getState().songs.map((s) => s.id), false)} accent={accent} />
-          <Item icon="text-outline" label="Find lyrics for every song" sub="Looks each song up on LRCLIB" onPress={() => void lyricsForAll()} accent={accent} />
+          <Item icon="text-outline" label={scan ? (scan.stopping ? "Stopping…" : "Stop lyric search") : "Find missing lyrics"}
+            sub={scan ? `${scan.done} of ${scan.total} checked · ${scan.found} found` : "LRCLIB, LRCMux and lyrics.ovh · Keeps saved lyrics"}
+            onPress={() => void scanLyrics()} accent={accent} />
           <Item icon="color-palette-outline" label="Work out cover colors again" onPress={redoColors} accent={accent} last />
         </View>
 
@@ -132,8 +124,8 @@ export default function More() {
 
         <SectionTitle title="About" />
         <View style={ms.group}>
-          <Item icon="musical-notes-outline" label="What’s new" sub="Queue fixes, duplicate checks and library recovery" accent={accent}
-            onPress={() => Alert.alert("What’s new in 1.0.7", "Shuffle keeps your Play Next picks. Removing a playing song moves to the next one.\n\nImports compare file contents so different recordings can share a name.\n\nAURA keeps a previous save of library information on this phone. Keep the original audio in Files or on your PC.")} />
+          <Item icon="sparkles-outline" label="What’s new" sub="Smart Library and lyric sharing" accent={accent}
+            onPress={() => Alert.alert("What’s new in 1.1.0", "Smart Library finds missing details and covers. Tap a song to review suggestions and save the fields you choose.\n\nIdentify online can send up to 12 seconds of MP3 or WAV audio to AudD with your permission.\n\nOpen a song’s menu and tap Send lyrics to devices to share saved lyrics and timing. Approve them on your other updated AURA device.")} />
           <Item icon="information-circle-outline" label={`AURA for iPhone ${Constants.expoConfig?.version ?? ""}`} sub="Your songs live on this phone and play with no internet. Edits stay in AURA; your files aren't changed." accent={accent} last
             onPress={() => Platform.OS !== "web" && Alert.alert("AURA for iPhone", "Installed with Sideloadly. With a free Apple ID it needs installing again every 7 days — your songs and playlists stay.")} />
         </View>

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <DefineConstants>$(DefineConstants);RECOGNITION_TEST</DefineConstants>
+    <NoWarn>CS0649;SYSLIB0014</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/ExternalRecognition.cs;../../src/Net.cs" />
+  </ItemGroup>
+</Project>

@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import React, { memo } from "react";
 import { Alert, Platform, StyleSheet, Text, View } from "react-native";
 
+import { sendLyrics } from "@/lib/favSync";
 import { albumKey, fmtTime, mainArtist, norm } from "@/lib/groups";
 import { say } from "@/lib/jobs";
 import { addToQueue, playNext, usePlayer } from "@/lib/player";
@@ -64,9 +65,11 @@ export function songMenu(song: Song, from?: { playlistId?: string }) {
   if (song.era) items.push({ label: "Go to " + song.era, icon: "time-outline", onPress: () => router.push({ pathname: "/era/[key]", params: { key: norm(song.era!) } }) });
   items.push(
     { label: "Edit info", icon: "create-outline", onPress: () => router.push({ pathname: "/edit/[id]", params: { id: song.id } }) },
+    { label: "Smart Library", icon: "sparkles-outline", onPress: () => router.push({ pathname: "/smart-library", params: { id: song.id } }) },
     { label: "Find a cover", icon: "image-outline", onPress: () => router.push({ pathname: "/covers", params: { ids: song.id, q: `${mainArtist(song.artist)} ${song.album || song.title}` } }) },
     { label: song.lyrics ? "Change the lyrics" : "Find lyrics", icon: "text-outline", onPress: () => router.push({ pathname: "/lyrics/[id]", params: { id: song.id } }) },
   );
+  if (song.lyrics) items.push({ label: "Send lyrics to devices", icon: "send-outline", onPress: () => void sendLyrics(song.id) });
   if (from?.playlistId) {
     const pid = from.playlistId;
     items.push({ label: "Take out of this playlist", icon: "remove-circle-outline", onPress: () => {

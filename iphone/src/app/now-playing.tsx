@@ -9,7 +9,7 @@ import { mainArtist, norm } from "@/lib/groups";
 import { parse } from "@/lib/lyrics";
 import { cycleRepeat, next, prev, seek, setShuffle, toggle, usePlayer } from "@/lib/player";
 import { roomFavorite, roomLyrics, roomMine, useRoom } from "@/lib/room";
-import { toggleFavorite, useSong, useSongs } from "@/lib/store";
+import { toggleFavorite, updateSong, useSong, useSongs } from "@/lib/store";
 import { Cover, Icon, IconBtn, Tap, useAccent } from "@/ui/kit";
 import { LyricsView } from "@/ui/lyricsView";
 import { Scrubber } from "@/ui/scrubber";
@@ -53,6 +53,10 @@ export default function NowPlaying() {
   useEffect(() => { if (!now) router.back(); }, [now]);
   if (!now) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
 
+  const offset = song && lyrics?.timed && !inRoom ? song.lyricOffset ?? 0 : 0;
+  const adjust = (seconds: number) => {
+    if (song && !inRoom) updateSong(song.id, { lyricOffset: Math.min(15, Math.max(-15, seconds)) });
+  };
   const mid = Math.max(220, height - ins.top - ins.bottom - 400);
   const art = Math.min(width - 56, mid - 20);
   const queueOrRoom = () => (inRoom ? router.push("/(tabs)/together") : router.push("/queue"));
@@ -83,7 +87,28 @@ export default function NowPlaying() {
 
       <View style={{ height: mid, justifyContent: "center", paddingHorizontal: 28, overflow: showLyrics ? "hidden" : "visible", marginTop: 10 }}>
         {showLyrics && lyrics ? (
-          <LyricsView lyrics={lyrics} time={time} height={mid} onSeek={inRoom ? undefined : seek} />
+          <View style={{ height: mid }}>
+            <LyricsView lyrics={lyrics} time={time - offset} height={mid - (song && !inRoom ? 46 : 0)}
+              onSeek={inRoom ? undefined : (t) => seek(Math.max(0, Math.min(duration || Infinity, t + offset)))} />
+            {song && !inRoom && (
+              <View style={{ height: 46, flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <Tap onPress={() => router.push({ pathname: "/lyrics/[id]", params: { id: song.id } })}
+                  style={{ flex: 1, minHeight: 42, flexDirection: "row", alignItems: "center", gap: 5 }}>
+                  <Icon name="search" size={14} color={accent} />
+                  <Text style={{ color: C.text, fontWeight: "600", fontSize: 12, flexShrink: 1 }} numberOfLines={1}>{lyrics.from || "Other lyrics"}</Text>
+                </Tap>
+                {lyrics.timed && (
+                  <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: alpha("#FFFFFF", 0.1), borderRadius: 20 }}>
+                    <Tap onPress={() => adjust(offset - 0.25)} style={ns.shift}><Text style={ns.shiftText}>Earlier</Text></Tap>
+                    <Tap onPress={() => adjust(0)} style={ns.shift}>
+                      <Text style={[ns.shiftText, { fontVariant: ["tabular-nums"], color: accent }]}>{offset > 0 ? "+" : ""}{offset.toFixed(2)}s</Text>
+                    </Tap>
+                    <Tap onPress={() => adjust(offset + 0.25)} style={ns.shift}><Text style={ns.shiftText}>Later</Text></Tap>
+                  </View>
+                )}
+              </View>
+            )}
+          </View>
         ) : showLyrics ? (
           <View style={{ alignItems: "center" }}>
             <Icon name="text" size={40} color={alpha("#FFFFFF", 0.4)} />
@@ -149,6 +174,8 @@ export default function NowPlaying() {
 }
 
 const ns = StyleSheet.create({
+  shift: { paddingHorizontal: 8, minHeight: 38, justifyContent: "center" },
+  shiftText: { color: C.text, fontSize: 12, fontWeight: "700" },
   top: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16 },
   artShadow: { shadowColor: "#000", shadowOpacity: 0.6, shadowRadius: 30, shadowOffset: { width: 0, height: 18 }, elevation: 16, borderRadius: 18 },
   titleRow: { flexDirection: "row", alignItems: "center" },

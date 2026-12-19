@@ -49,7 +49,7 @@ namespace Aura
                 .Where(x => x.Split(' ').Length >= 5).OrderByDescending(x => x.Length).Take(2))
             {
                 if (stop()) return (null, null);
-                try { found.AddRange(LyricsOnline.Search(t, line).Found); } catch { }
+                try { found.AddRange(LyricsOnline.Search(t, line, freeText: true).Found); } catch { }
             }
             Found best = null; Sync.Result bestR = null;
             int genius = 0;
@@ -90,7 +90,10 @@ namespace Aura
         static bool FullScreenOpen => FullLyricsForm.Open > 0;
 #endif
 
-        static bool NeedsWords(Lyrics l) => l != null && !l.ByWord && LinesOf(l).Count > 0;
+        // A manually adjusted version or one just accepted from another device
+        // must not lose its timing to the unattended transcription pass.
+        static bool NeedsWords(Lyrics l) => l != null && !l.ByWord && l.OffsetMs == 0 &&
+            l.Source != "AURA sync" && LinesOf(l).Count > 0;
         static List<string> LinesOf(Lyrics l) =>
             (l.Timed ? l.Lines.Select(x => x.Text) : (l.Plain ?? "").Split('\n')).Select(x => x.Trim()).Where(x => x.Length > 0 && !(x.StartsWith("[") && x.EndsWith("]"))).ToList();
 
@@ -170,8 +173,16 @@ namespace Aura
                                 var timed = r.Lines.Where(x => x.T >= 0).ToList();
                                 var lrc = Sync.ToLrc(timed); var words = Sync.ToWords(timed);
                                 var tt = next;
-                                ctx.Send(_ => Lyrics.Save(tt, lrc, "AURA auto-sync", true, words), null);
-                                ok = true; done++;
+                                ctx.Send(_ =>
+                                {
+                                    // A transfer or local edit may have landed while Whisper ran.
+                                    if (Lib.Get(tt.Id) != tt) return;
+                                    var latest = Lyrics.Get(tt);
+                                    if (!NeedsWords(latest) || latest.Source != lyr.Source || latest.Unshifted != lyr.Unshifted) return;
+                                    Lyrics.Save(tt, lrc, "AURA auto-sync", true, words);
+                                    ok = true;
+                                }, null);
+                                if (ok) done++;
                             }
                         }
                         catch (OperationCanceledException) { CrashGuard.Doing("timing lyrics", null); Lib.Db.Exec("DELETE FROM autosync_tried WHERE track_id=?", next.Id); if (autoSyncStop) break; todo.Enqueue(next.Id); Thread.Sleep(5000); continue; }   // full screen opened: do it later

@@ -13,7 +13,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
-    <Version>0.5.16</Version>
+    <Version>0.6.0</Version>
     <Product>AURA Native</Product>
     <Company>AURA</Company>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -34,7 +34,7 @@
     <Compile Remove="test/**" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Remove="native/**;build/**;test/stability/**" />
+    <Compile Remove="native/**;build/**;test/stability/**;test/smartwin/**;test/recognition/**" />
   </ItemGroup>
   <!-- The smooth lyrics and full screen are drawn by the graphics card with WPF (part of Windows' .NET) -->
   <PropertyGroup Condition="'$(OS)' == 'Windows_NT'">

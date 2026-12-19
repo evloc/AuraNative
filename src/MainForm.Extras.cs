@@ -35,6 +35,20 @@ namespace Aura
         // ---------- what's new ----------
         public static readonly (string version, string[] changes)[] Notes =
         {
+            ("0.6.0", new[]
+            {
+                "Smart Library finds missing tags and artwork. Open it in Settings or right-click a song. You choose which changes go into your files.",
+                "Compare audio with songs already analyzed on this PC. Search by artist and title using MusicBrainz, with iTunes as a fallback.",
+                "Identify online lets you send a clip of up to 12 seconds to AudD. Review the match before saving.",
+                "Right-click a song and choose More → Send lyrics to devices to share the words and timing. Update both devices and approve the change on the receiving device.",
+            }),
+            ("0.5.17", new[]
+            {
+                "Find lyrics now checks LRCMux as well as LRCLIB, lyrics.ovh and Genius. Filter by source and preview the words before saving.",
+                "In Now Playing, click Timing to shift lyrics earlier or later for that recording.",
+                "For a song with incorrect tags, enter Artist - Title in Find lyrics. Your music files stay unchanged.",
+                "Timed results are preferred when their length matches your recording. Settings → Lyrics → Look again for all retries previous misses.",
+            }),
             ("0.5.16", new[]
             {
                 "Shuffle keeps your Play Next picks and skips songs you removed. Large queues now survive a restart.",

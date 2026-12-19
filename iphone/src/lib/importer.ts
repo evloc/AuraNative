@@ -131,7 +131,7 @@ async function importBatch(items: { uri: string; name: string }[]) {
     const matches = getState().songs.filter((s) => stemKey(originalName(s.uri)) === k || fileKey(s.title) === k);
     const song = matches.length === 1 ? matches[0] : undefined;
     if (!song) continue;
-    try { updateSong(song.id, { lyrics: await new File(l.uri).text(), lyricsFrom: "a .lrc file" }); lyrics++; } catch {}
+    try { updateSong(song.id, { lyrics: await new File(l.uri).text(), lyricsFrom: "a .lrc file", lyricOffset: 0 }); lyrics++; } catch {}
   }
   const parts = [];
   if (relinked.size) parts.push(`Reconnected ${relinked.size} song${relinked.size === 1 ? "" : "s"}`);

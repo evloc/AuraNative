@@ -44,6 +44,8 @@ namespace Aura
 
         public static void Attach(MainForm form, string script, string dir)
         {
+            // Keep the old local lyric fixtures independent of the public LRCMux service.
+            if (Environment.GetEnvironmentVariable("AURA_LRCMUX_URL") == null) LyricsOnline.LrcmuxUrl = "";
             F = form; outDir = dir ?? "."; Directory.CreateDirectory(outDir);
             TestAudio.Speed = 1;
             if (script == "main") MainScript();

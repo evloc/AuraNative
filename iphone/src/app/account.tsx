@@ -71,6 +71,9 @@ export default function Account() {
               <Text style={[F.small, { color: C.sub, marginTop: 8 }]}>
                 Favorites, plays, playlists and smart playlists sync with your other devices while AURA is open. {sync.busy ? "Syncing…" : sync.lastSync ? `Last synced ${ago(sync.lastSync)}.` : "Syncing soon…"}
               </Text>
+              <Text style={[F.small, { color: C.sub, marginTop: 8 }]}>
+                To share lyrics and timing, open a song’s menu and choose Send lyrics to devices. Review the change on your other device.
+              </Text>
               {sync.error ? <Text style={[F.small, { color: C.danger, marginTop: 6 }]}>{sync.error}</Text> : null}
               {sync.peers.length ? (
                 <View style={{ marginTop: 12 }}>
