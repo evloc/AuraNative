@@ -35,6 +35,12 @@ namespace Aura
         // ---------- what's new ----------
         public static readonly (string version, string[] changes)[] Notes =
         {
+            ("0.5.16", new[]
+            {
+                "Shuffle keeps your Play Next picks and skips songs you removed. Large queues now survive a restart.",
+                "Changing the queue during crossfade or gapless playback updates the next song.",
+                "AURA keeps a daily library backup in its data folder and can recover settings from the previous save.",
+            }),
             ("0.5.15", new[]
             {
                 "Sign in to sync: pick a name and password (Settings → Sync → Sign in) and use the same ones in AURA on your iPhone 1.0.6, or on any number of PCs and phones. No account server: the name and password make the lock itself",

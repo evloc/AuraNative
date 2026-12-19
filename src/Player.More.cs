@@ -41,6 +41,7 @@ namespace Aura
         // minutes: 0 turns it off, -1 means "at the end of this song"
         public void SetSleep(int minutes)
         {
+            if (minutes < 0) CancelTwin();
             SleepAfterSong = minutes < 0;
             SleepAt = minutes > 0 ? DateTime.Now.AddMinutes(minutes) : DateTime.MinValue;
             if (fadeOut < 1) { fadeOut = 1; ApplyVolume(); }
@@ -59,6 +60,7 @@ namespace Aura
             ApplyVolume();
             if (left <= 0)
             {
+                CancelTwin();
                 audio.Pause(); State = PlayState.Paused;
                 SleepAt = DateTime.MinValue; fadeOut = 1; ApplyVolume();
                 StateChanged?.Invoke(); SleepChanged?.Invoke();
@@ -66,7 +68,12 @@ namespace Aura
         }
 
         // ---------- between songs ----------
-        public int Between;              // 0: the normal small gap; -1: no gap; 2..12: crossfade this many seconds
+        int between;
+        public int Between
+        {
+            get => between;
+            set { if (between != value) CancelTwin(); between = value; }
+        }              // 0: the normal small gap; -1: no gap; 2..12: crossfade this many seconds
         sealed class TwinState { public IAudio Engine; public Track Track; public int OrderPos; public bool Started; public double FadeFrom, FadeLen; public void Set(double r) { if (Engine != null) Engine.Rate = r; } }
         TwinState twin;
         IAudio twinSpare;
@@ -117,6 +124,11 @@ namespace Aura
         bool TakeOverFromTwin()
         {
             if (twin == null || twin.Engine == null) { twin = null; return false; }
+            // Recheck at handoff as well as cancelling when the queue changes.
+            int expected = Pos + 1 < Order.Count ? Pos + 1 : Repeat == 1 && !Shuffle ? 0 : -1;
+            if (expected < 0 || twin.OrderPos != expected || Queue[Order[expected]] != twin.Track.Id ||
+                lib.Get(twin.Track.Id) == null || SleepAfterSong || Repeat == 2 || Looping)
+            { CancelTwin(); return false; }
             var tw = twin; twin = null;
             if (!tw.Started) { ApplyVolume(tw.Track); tw.Engine.Volume = (int)Math.Round(volume * Gain(tw.Track) * fadeOut); tw.Engine.Play(); }
             var old = audio;

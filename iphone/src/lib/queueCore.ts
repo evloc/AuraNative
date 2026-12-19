@@ -53,3 +53,54 @@ export function clockOf(sec: number): string {
   const t = Math.ceil(sec), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), x = t % 60;
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`;
 }
+
+// Move existing entries instead of counting them twice. Only the prefix before
+// the current position is history and must stay untouched.
+export function qEnqueue(q: Q, ids: string[], first: boolean): Q {
+  const add = new Set(ids);
+  add.delete(q.queue[q.pos]);
+  const start = q.pos + 1, end = start + q.upNext;
+  const keep = (id: string) => !add.has(id);
+  const mine = q.queue.slice(start, end).filter(keep);
+  const next = first ? [...add, ...mine] : [...mine, ...add];
+  return { queue: [...q.queue.slice(0, start), ...next, ...q.queue.slice(end).filter(keep)], pos: q.pos, upNext: next.length };
+}
+
+// Restore only the live remainder, keeping explicit requests and history intact.
+// Count occurrences so a playlist can legitimately contain the same song twice.
+export function qUnshuffle(q: Q, original: string[]): Q {
+  const split = q.pos + 1 + q.upNext;
+  const remaining = q.queue.slice(split);
+  const counts = new Map<string, number>();
+  for (const id of remaining) counts.set(id, (counts.get(id) ?? 0) + 1);
+  const queue = q.queue.slice(0, split);
+  function take(id: string) {
+    const n = counts.get(id) ?? 0;
+    if (n) { counts.set(id, n - 1); queue.push(id); }
+  }
+  original.forEach(take);
+  remaining.forEach(take);
+  return { queue, pos: q.pos, upNext: q.upNext };
+}
+
+export function qNext(q: Q, repeatAll: boolean) {
+  if (q.pos + 1 < q.queue.length) return q.pos + 1;
+  return repeatAll && q.queue.length ? 0 : -1;
+}
+
+// Keep the same occurrence when earlier songs disappear. If the playing song
+// is gone, select its successor, or pause at the end unless Repeat All is on.
+export function qPrune(q: Q, keep: (id: string) => boolean, repeatAll: boolean) {
+  const queue: string[] = [];
+  let before = 0, upNext = 0, removed = false;
+  q.queue.forEach((id, i) => {
+    if (!keep(id)) { if (i === q.pos) removed = true; return; }
+    queue.push(id);
+    if (i < q.pos) before++;
+    if (i > q.pos && i <= q.pos + q.upNext) upNext++;
+  });
+  const end = before >= queue.length;
+  const pos = !queue.length ? -1 : end ? (repeatAll ? 0 : queue.length - 1) : before;
+  const next: Q = { queue, pos, upNext: Math.max(0, upNext - (removed ? 1 : 0)) };
+  return { next, removed, canContinue: queue.length > 0 && (!end || repeatAll) };
+}

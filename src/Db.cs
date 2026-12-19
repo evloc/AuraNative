@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.IO;
 
 namespace Aura
 {
@@ -34,6 +35,10 @@ namespace Aura
         [DllImport(L, CallingConvention = CC)] public static extern long sqlite3_last_insert_rowid(IntPtr db);
         [DllImport(L, CallingConvention = CC)] public static extern int sqlite3_changes(IntPtr db);
         [DllImport(L, CallingConvention = CC)] public static extern IntPtr sqlite3_libversion();
+
+        [DllImport(L, CallingConvention = CC)] public static extern IntPtr sqlite3_backup_init(IntPtr dest, byte[] destName, IntPtr source, byte[] sourceName);
+        [DllImport(L, CallingConvention = CC)] public static extern int sqlite3_backup_step(IntPtr backup, int pages);
+        [DllImport(L, CallingConvention = CC)] public static extern int sqlite3_backup_finish(IntPtr backup);
 
         public static readonly IntPtr TRANSIENT = new IntPtr(-1);
 
@@ -147,6 +152,46 @@ namespace Aura
                 try { a(); Exec("COMMIT"); }
                 catch { try { Exec("ROLLBACK"); } catch { } throw; }
             }
+        }
+
+        // Use a separate connection and SQLite's online backup API. A file copy would
+        // miss transactions in the write-ahead log. Keep two verified snapshots.
+        public static void BackupIfDue(string source)
+        {
+            string dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(source), "Backups");
+            string dest = System.IO.Path.Combine(dir, "library.db");
+            if (File.Exists(dest) && File.GetLastWriteTimeUtc(dest) > DateTime.UtcNow.AddDays(-1)) return;
+            Directory.CreateDirectory(dir);
+            string tmp = dest + ".tmp";
+            // This file is private to the single running instance. A previous interrupted
+            // backup may have left a journal. Never modify the live library's sidecars.
+            foreach (string suffix in new[] { "", "-journal", "-wal", "-shm" }) File.Delete(tmp + suffix);
+            using (var from = new Db(source, true))
+            {
+                if (Convert.ToInt64(from.Scalar("SELECT COUNT(*) FROM tracks")) == 0) return;
+                using (var to = new Db(tmp))
+                {
+                    if (!string.Equals(to.Scalar("PRAGMA journal_mode=DELETE") as string, "delete", StringComparison.OrdinalIgnoreCase))
+                        throw new DbException("Cannot prepare backup journal.");
+                    var copy = Sqlite.sqlite3_backup_init(to.h, Sqlite.Z("main"), from.h, Sqlite.Z("main"));
+                    if (copy == IntPtr.Zero) throw new DbException(to.Error);
+                    int rc, finish;
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    try
+                    {
+                        do
+                        {
+                            rc = Sqlite.sqlite3_backup_step(copy, 256);
+                            if (rc == 5 || rc == 6) System.Threading.Thread.Sleep(40);
+                        } while ((rc == 0 || rc == 5 || rc == 6) && clock.Elapsed.TotalMinutes < 2);
+                    }
+                    finally { finish = Sqlite.sqlite3_backup_finish(copy); }
+                    if (rc != 101 || finish != 0 || (to.Scalar("PRAGMA quick_check") as string) != "ok")
+                        throw new DbException("Backup verification failed.");
+                }
+            }
+            if (File.Exists(dest)) File.Replace(tmp, dest, dest + ".previous");
+            else File.Move(tmp, dest);
         }
 
         public void Dispose()

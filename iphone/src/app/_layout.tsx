@@ -2,12 +2,12 @@ import { DarkTheme, Stack, ThemeProvider } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
-import { AppState, Platform } from "react-native";
+import { Alert, AppState, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import { fillAccents, findLostFiles } from "@/lib/importer";
 import { autoFind } from "@/lib/lyrics";
-import { getPlayer, restore, songsChanged } from "@/lib/player";
+import { flushPlayback, getPlayer, restore, songsChanged } from "@/lib/player";
 import { flushSaves, getState, load, subscribe, useReady } from "@/lib/store";
 import { SheetHost } from "@/ui/sheet";
 import { startSync } from "@/lib/favSync";
@@ -25,7 +25,15 @@ async function start() {
     const { seedDemo } = await import("@/lib/demo");
     await seedDemo();
   } else {
-    await load();
+    try { await load(); }
+    catch (error) {
+      console.warn("Library unavailable", error);
+      started = false;
+      await SplashScreen.hideAsync().catch(() => {});
+      Alert.alert("Library unavailable", "AURA couldn't read your library or backup. No saved data has been replaced. Check storage and try again.",
+        [{ text: "Retry", onPress: () => void start() }], { cancelable: false });
+      return;
+    }
     await restore();
   }
   subscribe(songsChanged);
@@ -40,13 +48,14 @@ async function start() {
   setTimeout(() => void fillAccents(), 3000);
   // favorites sync with AURA on the PC (only once paired)
   void startSync();
-  AppState.addEventListener("change", (s) => { if (s !== "active") void flushSaves(); });
+  AppState.addEventListener("change", (s) => { if (s !== "active") { void flushSaves(); void flushPlayback(); } });
 }
 
 export default function Root() {
   const ready = useReady();
   useEffect(() => { void start(); }, []);
   useEffect(() => { if (ready) SplashScreen.hideAsync().catch(() => {}); }, [ready]);
+  if (!ready) return null;
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: C.bg }}>
       <ThemeProvider value={theme}>

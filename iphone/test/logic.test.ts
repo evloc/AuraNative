@@ -4,6 +4,7 @@
 import { execSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 
+import { coverFixture } from "./covers.fixture";
 import { searchCovers, urls } from "../src/lib/coverSites";
 import { bareTitle, lineAt, parse } from "../src/lib/lrc";
 import { decodePng, pickAccent } from "../src/lib/png";
@@ -51,7 +52,10 @@ async function covers() {
   const B = "http://127.0.0.1:7902";
   Object.assign(urls, { itunes: B + "/itunes", deezer: B + "/deezer", youtube: B + "/yt", ytimg: B + "/ytimg", bing: B + "/bing", lastfm: B + "/lastfm", genius: "http://127.0.0.1:1", mb: B + "/mb", caa: B + "/caa" });
   let last: any[] = [], failed: string[] = [];
-  await searchCovers("Juice WRLD Night Drive", (h, _w, f) => { last = h; failed = f; });
+  const savedFetch = globalThis.fetch;
+  if (!process.env.AURA_COVER_SERVER) globalThis.fetch = coverFixture;
+  try { await searchCovers("Juice WRLD Night Drive", (h, _w, f) => { last = h; failed = f; }); }
+  finally { globalThis.fetch = savedFetch; }
   const src = new Set(last.map((h) => h.source));
   for (const s of ["Apple Music", "Deezer", "YouTube", "Web", "Last.fm", "MusicBrainz"]) ok(src.has(s), "covers come from " + s);
   ok(failed.includes("Genius"), "a site that doesn't answer is skipped");

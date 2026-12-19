@@ -19,7 +19,15 @@ namespace Aura
         public List<int> Order = new List<int>();       // play order: indexes into Queue (shuffled or not)
         public int Pos = -1;                             // index into Order
         public bool Shuffle;
-        public int Repeat;                               // 0 off, 1 all, 2 one
+        // Exclusive end of the manually arranged prefix. Tracks in Order are occurrence
+        // indexes, so two copies of the same song can be moved independently.
+        int fixedUntil;
+        int repeat;
+        public int Repeat
+        {
+            get => repeat;
+            set { if (repeat != value) CancelTwin(); repeat = value; }
+        }                               // 0 off, 1 all, 2 one
         public Track Current { get; private set; }
         public PlayState State { get; private set; } = PlayState.Stopped;
         public bool IsPlaying => State == PlayState.Playing;
@@ -81,6 +89,8 @@ namespace Aura
         public void PlayList(IList<long> ids, int start = 0)
         {
             if (ids == null || ids.Count == 0) return;
+            CancelTwin();
+            fixedUntil = 0;
             Queue = ids.ToList();
             start = Math.Max(0, Math.Min(start, Queue.Count - 1));
             Order = Enumerable.Range(0, Queue.Count).ToList();
@@ -102,7 +112,9 @@ namespace Aura
             var list = ids.ToList();
             if (list.Count == 0) return;
             if (Current == null) { PlayList(list); return; }
+            CancelTwin();
             int at = Pos + 1;
+            fixedUntil = Math.Max(at, fixedUntil) + list.Count;
             foreach (var id in list) { Queue.Add(id); Order.Insert(at++, Queue.Count - 1); }
             QueueChanged?.Invoke();
         }
@@ -112,6 +124,7 @@ namespace Aura
             var list = ids.ToList();
             if (list.Count == 0) return;
             if (Current == null) { PlayList(list); return; }
+            if (Pos + 1 == Order.Count) CancelTwin();
             foreach (var id in list) { Queue.Add(id); Order.Add(Queue.Count - 1); }
             QueueChanged?.Invoke();
         }
@@ -120,6 +133,8 @@ namespace Aura
         {
             int i = Pos + 1 + k;
             if (i <= Pos || i >= Order.Count) return;
+            CancelTwin();
+            if (i < fixedUntil) fixedUntil--;
             Order.RemoveAt(i);
             QueueChanged?.Invoke();
         }
@@ -129,16 +144,22 @@ namespace Aura
         {
             ks = ks.Where(k => Pos + 1 + k < Order.Count && k >= 0).Distinct().OrderBy(k => k).ToList();
             if (ks.Count == 0) return;
+            CancelTwin();
+            fixedUntil -= ks.Count(k => Pos + 1 + k < fixedUntil);
             var moving = ks.Select(k => Order[Pos + 1 + k]).ToList();
             int before = ks.Count(k => k < to);
             foreach (var k in ks.OrderByDescending(k => k)) Order.RemoveAt(Pos + 1 + k);
             int at = Math.Max(0, Math.Min(Order.Count - (Pos + 1), to - before));
-            Order.InsertRange(Pos + 1 + at, moving);
+            int first = Pos + 1 + at;
+            Order.InsertRange(first, moving);
+            fixedUntil = Math.Max(first, fixedUntil) + moving.Count;
             QueueChanged?.Invoke();
         }
 
         public void ClearUpNext()
         {
+            CancelTwin();
+            fixedUntil = 0;
             if (Pos + 1 < Order.Count) Order.RemoveRange(Pos + 1, Order.Count - Pos - 1);
             QueueChanged?.Invoke();
         }
@@ -158,12 +179,17 @@ namespace Aura
 
         public void SetShuffle(bool on)
         {
+            if (on == Shuffle) return;
             Shuffle = on;
-            if (Order.Count > 0 && Pos >= 0)
+            if (Pos >= 0 && Pos < Order.Count)
             {
-                int cur = Order[Pos];
-                if (on) { var rest = Order.Where((x, i) => i != Pos).ToList(); ShuffleList(rest); Order = new List<int> { cur }; Order.AddRange(rest); Pos = 0; }
-                else { Order = Enumerable.Range(0, Queue.Count).ToList(); Pos = cur; }
+                CancelTwin();
+                // Only reorder the remaining live entries. Queue also contains removed
+                // entries and must never be used to repopulate Order.
+                int first = Math.Min(Order.Count, Math.Max(Pos + 1, fixedUntil));
+                var rest = Order.GetRange(first, Order.Count - first);
+                if (on) ShuffleList(rest); else rest.Sort();
+                for (int i = 0; i < rest.Count; i++) Order[first + i] = rest[i];
                 QueueChanged?.Invoke();
             }
             StateChanged?.Invoke();
@@ -174,6 +200,7 @@ namespace Aura
         // ---------- moving through the queue ----------
         void Start(bool play)
         {
+            CancelTwin();
             if (Pos < 0 || Pos >= Order.Count) { StopAll(); return; }
             var t = lib.Get(Queue[Order[Pos]]);
             string why = null;
@@ -189,7 +216,6 @@ namespace Aura
                 failsInRow = 0; StopAll(); return;
             }
             if (Current != t) { LoopA = LoopB = -1; LoopChanged?.Invoke(); }
-            CancelTwin();
             Current = t;
             listened = 0; lastPos = 0; counted = false;
             if (play) { audio.Play(); State = PlayState.Playing; }
@@ -248,6 +274,7 @@ namespace Aura
 
         void StopAll()
         {
+            CancelTwin();
             audio.Stop();
             State = PlayState.Stopped;
             StateChanged?.Invoke();
@@ -259,6 +286,7 @@ namespace Aura
             if (Pos + 1 < Order.Count) { Pos++; Start(true); return; }
             if (Repeat >= 1 && Order.Count > 0)
             {
+                fixedUntil = 0;
                 if (Shuffle) ShuffleList(Order);
                 Pos = 0; QueueChanged?.Invoke(); Start(true); return;
             }
@@ -269,12 +297,13 @@ namespace Aura
             StateChanged?.Invoke();
         }
 
-        public void Next() { failsInRow = 0; if (Order.Count == 0) return; if (Pos + 1 >= Order.Count && Repeat == 0) { Pos = Order.Count; StopAll(); Pos = Order.Count - 1; return; } Advance(false); }
+        public void Next() { failsInRow = 0; if (Order.Count == 0) return; if (Pos + 1 >= Order.Count && Repeat == 0) { StopAll(); return; } Advance(false); }
 
         public void Prev()
         {
             failsInRow = 0;
             if (Current == null) return;
+            CancelTwin();
             if (audio.Position > 3 || Pos <= 0) { audio.Position = 0; if (State != PlayState.Playing) { audio.Play(); State = PlayState.Playing; StateChanged?.Invoke(); } Tick?.Invoke(); return; }
             Pos--;
             Start(true);
@@ -364,8 +393,14 @@ namespace Aura
         public void SaveTo(Settings s)
         {
             s.Volume = volume; s.Shuffle = Shuffle; s.Repeat = Repeat;
-            s.Queue = Queue.Count <= 5000 ? Queue.ToList() : new List<long>();
-            s.Order = Queue.Count <= 5000 ? Order.ToList() : new List<int>();
+            // Compact removed entries, keeping their original relative order.
+            var map = new int[Queue.Count];
+            foreach (int i in Order) map[i] = 1;
+            s.Queue = new List<long>(Order.Count);
+            for (int i = 0; i < map.Length; i++)
+                if (map[i] != 0) { map[i] = s.Queue.Count; s.Queue.Add(Queue[i]); }
+            s.Order = Order.ConvertAll(i => map[i]);
+            s.FixedUntil = fixedUntil;
             s.QueuePos = Pos;
             s.LastTrack = Current?.Id ?? 0;
             s.LastPosition = Current == null ? 0 : audio.Position;
@@ -383,9 +418,11 @@ namespace Aura
                 var nq = new List<long>();
                 for (int i = 0; i < q.Count; i++) if (lib.Get(q[i]) != null) { keep[i] = nq.Count; nq.Add(q[i]); }
                 var no = new List<int>(); int npos = -1;
+                fixedUntil = 0;
                 for (int i = 0; i < o.Count; i++)
                 {
                     if (!keep.TryGetValue(o[i], out var ni)) continue;
+                    if (i < s.FixedUntil) fixedUntil++;
                     if (i == s.QueuePos) npos = no.Count;
                     no.Add(ni);
                 }
@@ -432,6 +469,7 @@ namespace Aura
         {
             if (a >= 0 && b >= 0 && b < a) { var x = a; a = b; b = x; }
             if (a >= 0 && b >= 0 && b - a < 0.5) b = a + 0.5;
+            CancelTwin();
             LoopA = a; LoopB = b;
             LoopChanged?.Invoke();
             if (Looping && (Position < LoopA || Position > LoopB)) Seek(LoopA);
@@ -443,7 +481,7 @@ namespace Aura
         {
             bool any = false;
             for (int i = 0; i < Queue.Count; i++) if (Queue[i] == from) { Queue[i] = to; any = true; }
-            if (any) QueueChanged?.Invoke();
+            if (any) { CancelTwin(); QueueChanged?.Invoke(); }
         }
 
         // while a song's file is being changed, the player lets go of it, then picks up where it was
@@ -453,6 +491,7 @@ namespace Aura
         {
             var t = Current;
             if (t == null || !ids.Contains(t.Id)) return null;
+            CancelTwin();
             var h = new Held { Track = t, Pos = audio.Position, Playing = State == PlayState.Playing };
             try { audio.Unload(); } catch { }
             State = PlayState.Paused;
@@ -473,6 +512,13 @@ namespace Aura
             TrackChanged?.Invoke();
         }
 
-        public void Dispose() { timer.Stop(); primary.Dispose(); foreach (var s in spares) s.Dispose(); }
+        public void Dispose()
+        {
+            timer.Stop();
+            CancelTwin();
+            twinSpare?.Dispose();
+            primary.Dispose();
+            foreach (var spare in spares) spare.Dispose();
+        }
     }
 }

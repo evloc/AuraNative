@@ -7,7 +7,7 @@ import { File } from "expo-file-system";
 import { useSyncExternalStore } from "react";
 
 import { accentOf } from "./colors";
-import { Q, SLEEP_FADE, clockOf, qClear, qMove, qRemove, qToEnd, qToNext, sleepLeft as coreSleepLeft, sleepVolume } from "./queueCore";
+import { Q, SLEEP_FADE, clockOf, qEnqueue, qNext, qPrune, qUnshuffle, qClear, qMove, qRemove, qToEnd, qToNext, sleepLeft as coreSleepLeft, sleepVolume } from "./queueCore";
 import { say } from "./jobs";
 import { getSong, getState, notePlayed, updateSong } from "./store";
 import { Song } from "./types";
@@ -72,7 +72,9 @@ async function session() {
 function ensure(): AudioPlayer {
   if (ap) return ap;
   ap = createAudioPlayer(null, { updateInterval: 250 });
+  const source = ap;
   ap.addListener("playbackStatusUpdate", (st) => {
+    if (source !== ap) return;
     // the lock screen's / Control Center's next and previous buttons (see patches/expo-audio)
     const remote = (st as unknown as { remoteCommand?: string }).remoteCommand;
     if (remote) { if (remote === "next") next(); else if (remote === "previous") prev(); return; }
@@ -106,11 +108,18 @@ function showOnLockScreen(it: NowItem) {
   } catch (e) { console.warn("AURA couldn't show the song on the lock screen:", e); }
 }
 
-// ---- which song comes next
-function nextId(): string | null {
-  if (s.pos + 1 < s.queue.length) return s.queue[s.pos + 1];
-  if (s.repeat === "all" && s.queue.length) return s.queue[0];
-  return null;
+function advance() {
+  const pos = qNext(s, s.repeat === "all");
+  if (pos < 0) {
+    ap?.pause();
+    void ap?.seekTo(0);
+    set({ playing: false, time: 0 });
+    resetHeard();
+    save();
+    return;
+  }
+  set({ pos, upNext: Math.max(0, s.upNext - 1) });
+  load(s.queue[pos]);
 }
 
 function nowFor(id: string) {
@@ -129,11 +138,8 @@ function nowFor(id: string) {
 function finished() {
   if (s.sleepAt === -1) restoreVolume();
   if (s.sleepAt === -1) { set({ sleepAt: 0, playing: false }); return; }
-  if (s.repeat === "one" && s.now) { void ap?.seekTo(0); ap?.play(); resetHeard(); return; }
-  const n = nextId();
-  if (!n) { set({ playing: false }); void ap?.seekTo(0); ap?.pause(); save(); return; }
-  set({ pos: s.queue.indexOf(n, s.pos + 1 < s.queue.length ? s.pos + 1 : 0), upNext: Math.max(0, s.upNext - 1) });
-  load(n);
+  if (s.repeat === "one" && s.now) { void ap?.seekTo(0); ap?.play(); set({ playing: true, time: 0 }); resetHeard(); return; }
+  advance();
 }
 
 // start a song
@@ -171,7 +177,8 @@ export function playList(ids: string[], startId?: string, shuffle?: boolean) {
   const sh = shuffle ?? s.shuffle;
   const first = startId && list.includes(startId) ? startId : sh ? list[Math.floor(Math.random() * list.length)] : list[0];
   baseOrder = list;
-  const queue = sh ? [first, ...shuffled(list.filter((x) => x !== first))] : list;
+  const start = list.indexOf(first);
+  const queue = sh ? [first, ...shuffled([...list.slice(0, start), ...list.slice(start + 1)])] : list;
   set({ queue, pos: queue.indexOf(first), upNext: 0, shuffle: sh });
   load(first);
 }
@@ -179,7 +186,7 @@ export function playList(ids: string[], startId?: string, shuffle?: boolean) {
 export function toggle() {
   if (s.room) { roomHooks.toggle?.(); return; }
   const p = ensure();
-  if (!s.now && s.queue.length) { load(s.queue[Math.max(0, s.pos)]); return; }
+  if (!s.now) { if (s.queue.length) load(s.queue[Math.max(0, s.pos)]); return; }
   if (s.now && loadedKey !== s.now.key) { load(s.now.key, true, s.time); return; }
   if (s.playing) p.pause(); else { void session(); p.play(); }
 }
@@ -187,17 +194,22 @@ export function toggle() {
 export function next() {
   if (s.room) { roomHooks.skip?.(); return; }
   if (!s.now) return;
-  const i = s.pos + 1 < s.queue.length ? s.pos + 1 : 0;
-  const n = s.queue[i];
-  if (n) { set({ pos: i, upNext: Math.max(0, s.upNext - 1) }); load(n); }
+  advance();
 }
 
 export function prev() {
-  if (s.room || !ap || !s.now) return;
-  if (s.time > 3) { void ap.seekTo(0); return; }
+  if (s.room || !s.now) return;
+  if (s.time > 3) { if (ap) void ap.seekTo(0); set({ time: 0 }); save(); return; }
   const i = s.pos > 0 ? s.pos - 1 : s.repeat === "all" ? s.queue.length - 1 : -1;
-  if (i < 0) { void ap.seekTo(0); return; }
-  set({ pos: i });
+  if (i < 0) { if (ap) void ap.seekTo(0); return; }
+  // Keep pending requests immediately after the selected previous song.
+  // The song we backed out of belongs in Then, never in the manual count.
+  if (i < s.pos && s.upNext > 0) {
+    const queue = s.queue.slice();
+    const [current] = queue.splice(s.pos, 1);
+    queue.splice(s.pos + s.upNext, 0, current);
+    set({ pos: i, queue });
+  } else set({ pos: i, upNext: 0 });
   load(s.queue[i], true);
 }
 
@@ -207,47 +219,43 @@ export function seek(t: number) {
   void ap.seekTo(t);
 }
 
-export function playNext(ids: string[]) {
+function enqueue(ids: string[], first: boolean) {
   if (s.room) { say("In a room, add songs from the room page"); return; }
-  if (!s.now) { playList(ids); return; }
-  const add = ids.filter((id) => getSong(id)?.uri && id !== s.now?.key);
-  const q = s.queue.filter((id, i) => i <= s.pos || !add.includes(id));
-  q.splice(s.pos + 1, 0, ...add);
-  set({ queue: q, upNext: s.upNext + add.length });
-  save();
-  say(add.length === 1 ? "Playing next" : `${add.length} songs playing next`);
+  const add = [...new Set(ids.filter((id) => getSong(id)?.uri && id !== s.now?.key))];
+  if (!add.length) { say("No other playable songs selected"); return; }
+  if (!s.now) { playList(add); return; }
+  applyQ(qEnqueue(s, add, first));
+  if (first) say(add.length === 1 ? "Playing next" : `${add.length} songs playing next`);
+  else say(add.length === 1 ? "Added to the queue" : `${add.length} songs added to the queue`);
 }
+export function playNext(ids: string[]) { enqueue(ids, true); }
+export function addToQueue(ids: string[]) { enqueue(ids, false); }
 
-export function addToQueue(ids: string[]) {
-  if (s.room) { say("In a room, add songs from the room page"); return; }
-  if (!s.now) { playList(ids); return; }
-  const add = ids.filter((id) => getSong(id)?.uri && id !== s.now?.key);
-  const q = s.queue.filter((id, i) => i <= s.pos || !add.includes(id));
-  const at = Math.min(q.length, s.pos + 1 + s.upNext);
-  q.splice(at, 0, ...add);
-  set({ queue: q, upNext: s.upNext + add.length });
+function applyQ(n: Q | null, rearranged = false) {
+  if (!n || s.room) return;
+  // An explicit drag defines a new order. Simple removals keep the reference
+  // order while shuffled, and qUnshuffle intersects it with the live queue.
+  if (!s.shuffle || rearranged) baseOrder = n.queue;
+  set(n);
   save();
-  say(add.length === 1 ? "Added to the queue" : `${add.length} songs added to the queue`);
 }
-
-function applyQ(n: Q | null) { if (n) { set(n); save(); } }
 export const removeFromQueue = (index: number) => applyQ(qRemove(s, index));
 // move a song in Up next; crossing between "Next in queue" (songs you added) and "Then" moves it
 // into or out of your part
-export const moveInQueue = (from: number, to: number) => applyQ(qMove(s, from, to));
+export const moveInQueue = (from: number, to: number) => applyQ(qMove(s, from, to), true);
 // press and hold a song in Up next
 export const moveToNext = (index: number) => applyQ(qToNext(s, index));
-export const moveToEnd = (index: number) => applyQ(qToEnd(s, index));
+export const moveToEnd = (index: number) => applyQ(qToEnd(s, index), true);
 // "mine": only the songs you put in Up next yourself; otherwise everything after this song
 export function clearUpNext(mine: boolean) {
   if (s.room) return;
   const n = qClear(s, mine);
-  if (n && !mine) baseOrder = baseOrder.filter((id) => n.queue.includes(id));
+  if (n && !mine) baseOrder = n.queue;
   applyQ(n);
 }
 
 export function jumpTo(index: number) {
-  if (index < 0 || index >= s.queue.length) return;
+  if (s.room || index < 0 || index >= s.queue.length) return;
   set({ pos: index, upNext: index > s.pos ? Math.max(0, s.upNext - (index - s.pos)) : 0 });
   load(s.queue[index]);
 }
@@ -255,14 +263,15 @@ export function jumpTo(index: number) {
 export function setShuffle(on: boolean) {
   if (s.room) return;
   if (!s.now) { set({ shuffle: on }); return; }
-  const cur = s.now.key;
+  if (s.shuffle === on) return;
   if (on) {
-    const rest = s.queue.slice(s.pos + 1 + s.upNext);
-    set({ shuffle: true, queue: [...s.queue.slice(0, s.pos + 1 + s.upNext), ...shuffled(rest)] });
+    baseOrder = s.queue;
+    const split = s.pos + 1 + s.upNext;
+    set({ shuffle: true, queue: [...s.queue.slice(0, split), ...shuffled(s.queue.slice(split))] });
   } else {
-    const order = baseOrder.length ? baseOrder : s.queue;
-    const at = order.indexOf(cur);
-    set({ shuffle: false, queue: at >= 0 ? order : s.queue, pos: at >= 0 ? at : s.pos, upNext: 0 });
+    const n = qUnshuffle(s, baseOrder);
+    baseOrder = n.queue;
+    set({ shuffle: false, ...n });
   }
   save();
 }
@@ -331,25 +340,41 @@ function shuffled<T>(a: T[]): T[] {
 // ---- remembering where you were, for next time AURA opens
 const KEY = "AURA2_PLAYBACK";
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let saveChain = Promise.resolve();
+let warned = false;
+export function flushPlayback() {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = undefined;
+  if (s.room) return saveChain;
+  const snapshot = JSON.stringify({ queue: s.queue, pos: s.pos, upNext: s.upNext, shuffle: s.shuffle, repeat: s.repeat, time: s.time, base: s.shuffle ? baseOrder : undefined, now: s.now?.key });
+  saveChain = saveChain.then(async () => {
+    try { await AsyncStorage.setItem(KEY, snapshot); warned = false; }
+    catch { if (!warned) say("Couldn't save your queue. Check free space."); warned = true; }
+  });
+  return saveChain;
+}
+
 function save() {
   if (s.room) return;
   if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    AsyncStorage.setItem(KEY, JSON.stringify({ queue: s.queue, pos: s.pos, upNext: s.upNext, shuffle: s.shuffle, repeat: s.repeat, time: s.time, base: baseOrder, now: s.now?.key })).catch(() => {});
-  }, 400);
+  saveTimer = setTimeout(() => void flushPlayback(), 400);
 }
 setInterval(() => { if (s.playing && !s.room) save(); }, 5000);
 
 export async function restore() {
   try {
+    const initialQueue = s.queue;
+    await saveChain;
     const v = JSON.parse((await AsyncStorage.getItem(KEY)) ?? "null");
-    if (!v || !Array.isArray(v.queue)) return;
-    const queue = (v.queue as string[]).filter((id) => getSong(id));
-    const now = v.now && getSong(v.now) ? v.now : queue[0];
-    if (!now) return;
-    baseOrder = (v.base as string[] ?? queue).filter((id) => getSong(id));
-    set({ queue, pos: Math.max(0, queue.indexOf(now)), upNext: v.upNext || 0, shuffle: !!v.shuffle, repeat: v.repeat || "off", time: v.time || 0, now: itemFor(now) });
-  } catch {}
+    if (s.room || s.queue !== initialQueue || s.playing || !v || !Array.isArray(v.queue)) return;
+    const keep = (id: string) => !!getSong(id)?.uri;
+    const pos = v.queue[v.pos] === v.now && Number.isInteger(v.pos) ? v.pos : Math.max(0, v.queue.indexOf(v.now));
+    const repeat = v.repeat === "all" || v.repeat === "one" ? v.repeat : "off";
+    const { next, removed } = qPrune({ queue: v.queue, pos, upNext: Math.max(0, v.upNext | 0) }, keep, repeat === "all");
+    baseOrder = Array.isArray(v.base) ? v.base.filter(keep) : next.queue;
+    const now = next.pos >= 0 ? itemFor(next.queue[next.pos]) : null;
+    set({ ...next, shuffle: !!v.shuffle, repeat, time: !removed && now && v.time > 0 ? v.time : 0, now });
+  } catch { say("Couldn't restore the last playback queue"); }
 }
 
 // keep the song on screen up to date when its info changes (Edit info, a new cover)
@@ -358,7 +383,32 @@ export function songsChanged() {
   const songs = getState().songs;
   if (songs === lastSongs) return;
   lastSongs = songs;
-  if (!s.room && s.now?.song) {
+  if (s.room) return;
+  if (s.queue.some((id) => !getSong(id))) {
+    const keep = (id: string) => !!getSong(id);
+    const { next, removed, canContinue } = qPrune(s, keep, s.repeat === "all");
+    baseOrder = baseOrder.filter(keep);
+    if (removed) {
+      const play = s.playing && canContinue && s.sleepAt !== -1;
+      const old = ap;
+      ap = null;
+      loadedKey = "";
+      lockOn = false;
+      if (watchdog) clearTimeout(watchdog);
+      try { old?.pause(); } catch {}
+      try { old?.clearLockScreenControls(); } catch {}
+      try { old?.remove(); } catch {}
+      resetHeard();
+      if (s.sleepAt === -1 || next.pos < 0) sleepIn(null);
+      set({ ...next, playing: false, now: null, time: 0, duration: 0, loaded: false, buffering: false });
+      if (next.pos >= 0) load(next.queue[next.pos], play);
+      save();
+      return;
+    }
+    set(next);
+    save();
+  }
+  if (s.now?.song) {
     const it = itemFor(s.now.key);
     if (!it) { set({ now: null }); return; }
     if (it.song !== s.now.song) { set({ now: it }); try { ap?.updateLockScreenMetadata(meta(it)); } catch {} }
@@ -370,6 +420,7 @@ export const roomHooks: { toggle?: () => void; skip?: () => void } = {};
 
 export function enterRoom() {
   if (s.room) return;
+  void flushPlayback();
   ap?.pause();
   set({ room: true, playing: false, now: null, time: 0, duration: 0 });
   loadedKey = "";
@@ -379,7 +430,7 @@ export function leaveRoom() {
   if (!s.room) return;
   ap?.pause();
   loadedKey = "";
-  set({ room: false, playing: false, now: null, time: 0 });
+  set({ room: false, queue: [], pos: -1, upNext: 0, playing: false, now: null, time: 0 });
   void restore();
 }
 

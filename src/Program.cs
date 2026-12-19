@@ -82,7 +82,30 @@ namespace Aura
             Eq.Set(prefs.Eq, prefs.EqGains);
             var player = new Player(lib, AudioEngine.Create(test));
             var form = new MainForm(lib, player, prefs);
+            Settings.WriteWarning = message => { if (!form.IsDisposed && form.IsHandleCreated) form.Toast(message); };
             form.Load += (s, e) => { Art.Init(App.DataDir); form.Start(); };
+            var backupTimer = new System.Windows.Forms.Timer { Interval = 15 * 60 * 1000 };
+            bool checking = false;
+            async void CheckBackup(object sender, EventArgs args)
+            {
+                if (test || checking || lib.Tracks.Count == 0) return;
+                checking = true;
+                try { await System.Threading.Tasks.Task.Run(() => Db.BackupIfDue(lib.Db.Path)); }
+                catch (Exception ex)
+                {
+                    App.Log("Library backup: " + ex.Message);
+                    if (!form.IsDisposed) form.Toast("Library backup failed. Check disk space and the AURA log.");
+                }
+                finally { checking = false; }
+            }
+            form.Shown += (s, e) =>
+            {
+                if (Settings.LoadWarning != null) form.Toast(Settings.LoadWarning);
+                CheckBackup(s, e);
+                backupTimer.Start();
+            };
+            backupTimer.Tick += CheckBackup;
+            form.FormClosed += (s, e) => backupTimer.Dispose();
 #if TESTHOOKS
             var script = Arg(args, "--ui-test");
             if (script != null) UiTest.Attach(form, script, Arg(args, "--out"));

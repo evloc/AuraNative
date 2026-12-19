@@ -37,7 +37,7 @@ jobs:
 
       - name: Work out the version
         run: |
-          v="1.0.0"
+          v=$(node -p 'require("./app.json").expo.version')
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then v="${GITHUB_REF_NAME#iphone-v}"; fi
           echo "AURA_VERSION=$v" >> "$GITHUB_ENV"
           # the app shows this version (in More)
@@ -51,6 +51,7 @@ jobs:
         run: |
           npx tsc --noEmit
           npx eslint src
+          npm run test:stability
 
       - name: Make the iOS project from app.json
         run: npx expo prebuild --platform ios --clean --no-install

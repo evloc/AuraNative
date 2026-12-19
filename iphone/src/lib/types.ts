@@ -8,6 +8,7 @@ export type Song = {
   year?: number;
   track?: number;
   uri?: string;               // the song file, in AURA's own folder on the phone
+  fileDigest?: string;        // SHA-256 of AURA’s local copy, for exact duplicate checks
   coverUri?: string;          // a picture file, or a web address while it's being saved
   accent?: string;            // the color picked from the cover ("" = none found)
   duration?: number;          // seconds

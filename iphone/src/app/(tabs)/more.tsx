@@ -132,6 +132,8 @@ export default function More() {
 
         <SectionTitle title="About" />
         <View style={ms.group}>
+          <Item icon="musical-notes-outline" label="What’s new" sub="Queue fixes, duplicate checks and library recovery" accent={accent}
+            onPress={() => Alert.alert("What’s new in 1.0.7", "Shuffle keeps your Play Next picks. Removing a playing song moves to the next one.\n\nImports compare file contents so different recordings can share a name.\n\nAURA keeps a previous save of library information on this phone. Keep the original audio in Files or on your PC.")} />
           <Item icon="information-circle-outline" label={`AURA for iPhone ${Constants.expoConfig?.version ?? ""}`} sub="Your songs live on this phone and play with no internet. Edits stay in AURA; your files aren't changed." accent={accent} last
             onPress={() => Platform.OS !== "web" && Alert.alert("AURA for iPhone", "Installed with Sideloadly. With a free Apple ID it needs installing again every 7 days — your songs and playlists stay.")} />
         </View>

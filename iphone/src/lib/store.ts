@@ -3,6 +3,9 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSyncExternalStore } from "react";
 
+import { Alert } from "react-native";
+
+import { snapshots } from "./snapshots";
 import { deleteFile, rebase } from "./files";
 import type { MySmart } from "./smart";
 import { DefaultSettings, HistoryEntry, Playlist, Settings, Song } from "./types";
@@ -55,26 +58,54 @@ export const getSong = (id: string | undefined) => (id ? state.byId.get(id) : un
 // ---- saving: a moment after the last change, so a burst of changes is one write
 const valueOf = (k: keyof typeof KEYS) => (k === "songs" ? state.songs : k === "playlists" ? state.playlists : k === "history" ? state.history : k === "smart" ? state.smart : state.settings);
 const timers: Partial<Record<keyof typeof KEYS, ReturnType<typeof setTimeout>>> = {};
-function schedule(k: keyof typeof KEYS) {
+const copies = snapshots(AsyncStorage, (text) => Alert.alert("Library storage", text));
+type Section = keyof typeof KEYS;
+const dirty = new Set<Section>();
+
+async function saveSection(k: Section) {
+  dirty.delete(k);
+  const ok = await copies.write(KEYS[k], valueOf(k));
+  if (!ok) dirty.add(k);
+}
+
+function schedule(k: Section) {
+  dirty.add(k);
   if (timers[k]) clearTimeout(timers[k]);
   timers[k] = setTimeout(() => {
     timers[k] = undefined;
-    const v = valueOf(k);
-    AsyncStorage.setItem(KEYS[k], JSON.stringify(v)).catch((e) => console.warn("AURA couldn't save", k, e));
+    void saveSection(k);
   }, 700);
 }
 
 export async function flushSaves() {
-  for (const k of Object.keys(timers) as (keyof typeof KEYS)[]) {
-    if (!timers[k]) continue;
-    clearTimeout(timers[k]); timers[k] = undefined;
-    const v = valueOf(k);
-    await AsyncStorage.setItem(KEYS[k], JSON.stringify(v)).catch(() => {});
-  }
+  const pending = [...dirty].map((k) => {
+    if (timers[k]) clearTimeout(timers[k]);
+    timers[k] = undefined;
+    return saveSection(k);
+  });
+  await Promise.all(pending);
+  await copies.pending();
 }
 
 async function read<T>(key: string): Promise<T | null> {
-  try { const v = await AsyncStorage.getItem(key); return v ? (JSON.parse(v) as T) : null; } catch { return null; }
+  if (!key.startsWith("AURA2_")) {
+    const raw = await AsyncStorage.getItem(key);
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) throw new Error("Unreadable legacy library");
+    return parsed as T;
+  }
+  return copies.read<T>(key, (x) => {
+    if (key === KEYS.settings) return !!x && typeof x === "object" && !Array.isArray(x);
+    if (!Array.isArray(x)) return false;
+    return x.every((row) => {
+      if (!row || typeof row.id !== "string") return false;
+      if (key === KEYS.songs) return typeof row.title === "string" && typeof row.artist === "string";
+      if (key === KEYS.playlists) return Array.isArray(row.songIds);
+      if (key === KEYS.smart) return Array.isArray(row.rules);
+      return typeof row.at === "number";
+    });
+  });
 }
 
 // "3:21" → 201
@@ -156,12 +187,19 @@ export function updateSongs(changes: Map<string, Partial<Song>>) {
 
 export function removeSongs(ids: string[]) {
   const gone = new Set(ids);
-  for (const s of state.songs) if (gone.has(s.id)) { deleteFile(s.uri); if (s.coverUri && !state.songs.some((o) => !gone.has(o.id) && o.coverUri === s.coverUri)) deleteFile(s.coverUri); }
+  const removed = state.songs.filter((s) => gone.has(s.id));
+  const retained = state.songs.filter((s) => !gone.has(s.id));
+  const inUse = new Set(retained.flatMap((s) => [s.uri, s.coverUri]));
   set({
-    songs: state.songs.filter((s) => !gone.has(s.id)),
+    songs: retained,
     playlists: state.playlists.map((p) => ({ ...p, songIds: p.songIds.filter((id) => !gone.has(id)) })),
     history: state.history.filter((h) => !gone.has(h.id)),
   }, ["songs", "playlists", "history"]);
+  // Notify playback first so native audio lets go of the file. Keep shared files.
+  for (const s of removed) {
+    if (s.uri && !inUse.has(s.uri)) deleteFile(s.uri);
+    if (s.coverUri && !inUse.has(s.coverUri)) deleteFile(s.coverUri);
+  }
 }
 
 export function toggleFavorite(id: string) {

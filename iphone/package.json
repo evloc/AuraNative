@@ -1,6 +1,6 @@
 {
   "name": "aura-iphone",
-  "version": "1.0.0",
+  "version": "1.0.7",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/ui": "~58.0.25",
@@ -57,8 +57,9 @@
     "web": "expo start --web",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
-    "test": "tsx test/logic.test.ts",
-    "postinstall": "patch-package"
+    "test": "node --import tsx test/logic.test.ts && node --import tsx test/stability.test.ts",
+    "postinstall": "patch-package",
+    "test:stability": "node --import tsx test/stability.test.ts"
   },
   "private": true
 }

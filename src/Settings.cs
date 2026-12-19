@@ -19,6 +19,7 @@ namespace Aura
         [DataMember] public List<long> Queue = new List<long>();
         [DataMember] public List<int> Order = new List<int>();
         [DataMember] public int QueuePos;
+        [DataMember] public int FixedUntil;
         [DataMember] public bool CoverColors = true;
         [DataMember] public string Accent = "#1688FF";
         [DataMember] public bool Compact;
@@ -78,18 +79,37 @@ namespace Aura
         public static string Dir;
         static string FilePath => System.IO.Path.Combine(Dir, "settings.json");
 
+        public static string LoadWarning;
+        public static Action<string> WriteWarning;
+        static bool protectBackup, warned;
+        static DataContractJsonSerializer Codec() => new DataContractJsonSerializer(typeof(Settings),
+            new DataContractJsonSerializerSettings { MaxItemsInObjectGraph = int.MaxValue });
+
         public static Settings Load()
         {
-            try
+            LoadWarning = null;
+            protectBackup = false;
+            foreach (var path in new[] { FilePath, FilePath + ".bak" })
             {
-                if (File.Exists(FilePath))
-                    using (var f = File.OpenRead(FilePath))
+                if (!File.Exists(path)) continue;
+                try
+                {
+                    using (var f = File.OpenRead(path))
                     {
-                        var s = (Settings)new DataContractJsonSerializer(typeof(Settings)).ReadObject(f);
-                        if (s != null) { s.Fix(); return s; }
+                        var s = (Settings)Codec().ReadObject(f);
+                        if (s == null) throw new InvalidDataException();
+                        s.Fix();
+                        if (path != FilePath)
+                        {
+                            protectBackup = true;
+                            LoadWarning = "Restored settings and queue from the previous save.";
+                        }
+                        return s;
                     }
+                }
+                catch (Exception e) { App.Log("Reading settings: " + e.Message); protectBackup = true; }
             }
-            catch { }
+            if (protectBackup) LoadWarning = "Settings could not be read. The library is stored separately.";
             var d = new Settings(); d.Fix(); return d;
         }
 
@@ -123,10 +143,16 @@ namespace Aura
             try
             {
                 var tmp = FilePath + ".tmp";
-                using (var f = File.Create(tmp)) new DataContractJsonSerializer(typeof(Settings)).WriteObject(f, this);
-                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null); else File.Move(tmp, FilePath);
+                using (var f = File.Create(tmp)) Codec().WriteObject(f, this);
+                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, protectBackup ? null : FilePath + ".bak");
+                else File.Move(tmp, FilePath);
+                warned = protectBackup = false;
             }
-            catch { }
+            catch (Exception e)
+            {
+                App.Log("Saving settings: " + e.Message);
+                if (!warned) { warned = true; WriteWarning?.Invoke("Could not save settings or queue. Check available disk space."); }
+            }
         }
     }
 
