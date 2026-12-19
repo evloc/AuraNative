@@ -35,6 +35,13 @@ namespace Aura
         // ---------- what's new ----------
         public static readonly (string version, string[] changes)[] Notes =
         {
+            ("0.5.15", new[]
+            {
+                "Sign in to sync: pick a name and password (Settings → Sync → Sign in) and use the same ones in AURA on your iPhone 1.0.6, or on any number of PCs and phones. No account server: the name and password make the lock itself",
+                "Now more than favorites sync: playlists, your own smart playlists, and play counts. Playlists made on both before signing in are put together into one",
+                "Send to iPhone: right-click a song, playlist or smart playlist → Send to iPhone. It goes straight over your home Wi-Fi, or over the internet when the phone is away from home",
+                "Stats now has a Wrapped banner (minutes listened, top song, top artist), This week / This month / Last month / This year, and counts what you played on your phone too",
+            }),
             ("0.5.14", new[]
             {
                 "iPhone favorites sync: hearts you give here show up in AURA on your iPhone, and the other way round. Settings → iPhone favorites sync → Pair your iPhone, then type the code on the phone and click Allow here",

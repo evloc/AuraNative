@@ -1019,6 +1019,7 @@ namespace Aura
         Process proc;
         volatile bool closed;
         public static string Exe => Path.Combine(App.DataDir, "tools", "cloudflared.exe");
+        static bool cleaned;
         const string Download = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe";
 
         public void Start(int port)
@@ -1037,9 +1038,14 @@ namespace Aura
                         File.Move(part, Exe);
                     }
                     if (closed) return;
-                    // a helper left behind when AURA last closed without warning
-                    foreach (var old in Process.GetProcessesByName("cloudflared"))
-                        try { if (string.Equals(old.MainModule.FileName, Exe, StringComparison.OrdinalIgnoreCase)) old.Kill(); } catch { }
+                    // a helper left behind when AURA last closed without warning (only once: a room and
+                    // "Send to iPhone" can each have a link at the same time)
+                    if (!cleaned)
+                    {
+                        cleaned = true;
+                        foreach (var old in Process.GetProcessesByName("cloudflared"))
+                            try { if (string.Equals(old.MainModule.FileName, Exe, StringComparison.OrdinalIgnoreCase)) old.Kill(); } catch { }
+                    }
                     Status = "Making the room's link…";
                     var psi = new ProcessStartInfo(Exe, "tunnel --no-autoupdate --url http://127.0.0.1:" + port)
                     { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };

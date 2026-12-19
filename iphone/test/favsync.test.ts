@@ -20,7 +20,7 @@ function phone(name: string, songs: PSong[]) {
   let saved: Omit<SyncState, "secret"> | undefined;
   let secure: string | null = null;
   const host: Host = {
-    server: SERVER, fetch, random: rnd, now: () => Date.now(), deviceName: name,
+    server: SERVER, fetch, random: rnd, now: () => Date.now(), deviceName: name, kind: "iphone",
     favorites: () => { const m = new Map<string, boolean>(); for (const s of songs) { const k = songKey(s.title, s.artist); m.set(k, (m.get(k) ?? false) || s.favorite); } return m; },
     apply: (ch) => { for (const c of ch) for (const s of songs) if (songKey(s.title, s.artist) === c.h) s.favorite = c.l; },
     save: (st) => { saved = JSON.parse(JSON.stringify(st)); },
@@ -89,9 +89,9 @@ function phone(name: string, songs: PSong[]) {
 
   // ---- what the message board saw: only locked notes, no song names
   ok(await until(() => phase() === "done", 90000), "the PC finished");
-  const board = await (await fetch(SERVER + "/_all")).json() as Record<string, { message: string }[]>;
+  const board = ((await (await fetch(SERVER + "/_all")).json()) as { notes: Record<string, { message: string }[]> }).notes;
   const texts = Object.values(board).flat().map((m) => m.message);
-  const ours = texts.filter((t) => t.startsWith("v1."));
+  const ours = texts.filter((t) => t.startsWith("v1.") || t.startsWith("p1."));
   ok(ours.length >= 6, `${ours.length} locked notes were left`);
   const names = all.slice(0, 31).flatMap((s) => [s.Title, s.Artist]).filter((x) => x && x.length > 3);
   ok(!texts.some((t) => names.some((n) => t.includes(n))), "no song or artist names are on the message board");

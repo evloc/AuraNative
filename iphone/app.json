@@ -15,7 +15,11 @@
           "audio"
         ],
         "ITSAppUsesNonExemptEncryption": false,
-        "NSPhotoLibraryUsageDescription": "AURA uses a picture you choose as a song cover."
+        "NSPhotoLibraryUsageDescription": "AURA uses a picture you choose as a song cover.",
+        "NSLocalNetworkUsageDescription": "AURA gets songs your PC sends over your home Wi-Fi.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
       },
       "supportsTablet": false
     },

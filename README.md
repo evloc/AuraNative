@@ -62,13 +62,21 @@
   sidebar, or out to a folder.
 - **A–Z** — long song lists sorted by name get a letter bar on the right.
 - **Between songs** — a short gap, no gap, or a 3–10 second crossfade.
-- **iPhone favorites sync** — Settings → iPhone favorites sync → Pair your
-  iPhone; type the code in AURA on the phone (More → Sync favorites with your
-  PC) and click Allow. From then on a heart given on either shows up on the
-  other while AURA is open on both. The two apps leave each other notes on
-  ntfy.sh under a name only they know, locked with a key only they have
-  (AES-256 + HMAC-SHA256); nothing on the PC listens for connections. The key is
-  kept locked to your Windows account (and in the iPhone's secure storage).
+- **Sync** — Settings → Sync → Sign in with a name and password, and use the
+  same ones in AURA on your iPhone (More → Your devices), or on other PCs.
+  Favorites, playlists, your own smart playlists and play counts then stay the
+  same everywhere while AURA is open. Playlists with the same name made on both
+  before signing in become one. There's no account server: the name and password
+  (stretched with PBKDF2-SHA256, 100,000 rounds) make the key, and the apps leave
+  each other notes on ntfy.sh under a name only that key gives, locked with it
+  (AES-256 + HMAC-SHA256). The key is kept locked to your Windows account (and in
+  the iPhone's secure storage). A long password matters: anyone with the same
+  name and password can join. iPhone 1.0.5 / PC 0.5.14 can still pair with a code.
+- **Send to iPhone** — right-click a song, playlist or smart playlist → Send to
+  iPhone (once the phone is signed in). The phone downloads it straight from
+  this PC over your home Wi-Fi, or through a temporary Cloudflare link when it's
+  away, checks each file's fingerprint and adds it. Only a phone with the key can
+  get the address and the one-time pass; it stops after 10 minutes.
 - **Equalizer** — 10 bands (31 Hz to 16 kHz) with presets (Bass boost, Bass
   reducer, Treble boost, Vocal, Hip-hop, Rock, Pop, Electronic, Acoustic, Late
   night) or your own: drag the sliders. Settings → Sound, or the speed button's
@@ -198,7 +206,9 @@
   thumbnail.
 - **Mini player** — a small window that stays on top (Ctrl+M or the button
   next to the microphone).
-- **Stats** — listening time, plays by day or month, top songs and artists.
+- **Stats** — a Wrapped banner, listening time, plays by day or month, top
+  songs and artists, for this week, this month, last month, this year or all
+  time, counting plays on your other devices too.
 - **Themes** — Midnight, Neon, Sunset, Ocean, Light and Mono, or Match
   Windows (Light when Windows is set to light).
 - **Plays with Windows' own Media Foundation engine** (the one behind Edge and

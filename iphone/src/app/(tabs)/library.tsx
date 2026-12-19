@@ -6,8 +6,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Group, albumsOf, artistsOf, erasOf, search } from "@/lib/groups";
 import { pickAndImport } from "@/lib/importer";
 import { playList } from "@/lib/player";
-import { SMART, smartSongs } from "@/lib/smart";
-import { newPlaylist, setSettings, useHistory, usePlaylists, useSettings, useSongs } from "@/lib/store";
+import { SMART, describeSmart, runSmart, smartSongs } from "@/lib/smart";
+import { newPlaylist, setSettings, useHistory, usePlaylists, useSettings, useSmartLists, useSongs } from "@/lib/store";
 import { Settings, Song } from "@/lib/types";
 import { BAR_SPACE } from "@/ui/bar";
 import { Card } from "@/ui/cards";
@@ -187,6 +187,7 @@ function Playlists({ header }: { header: React.ReactElement }) {
   const pls = usePlaylists();
   const songs = useSongs();
   const history = useHistory();
+  const mySmart = useSmartLists();
   const byId = useMemo(() => new Map(songs.map((s) => [s.id, s])), [songs]);
   const accent = useAccent();
   return (
@@ -214,6 +215,23 @@ function Playlists({ header }: { header: React.ReactElement }) {
               </Tap>
             );
           })}
+          {mySmart.map((m) => {
+            const n = runSmart(m, songs).length;
+            return (
+              <Tap key={m.id} onPress={() => router.push({ pathname: "/smart/[key]", params: { key: m.id } })} scale={0.985} style={ls.artist}>
+                <View style={[ls.newPl, { backgroundColor: alpha(accent, 0.12) }]}><Icon name="options-outline" size={24} color={accent} /></View>
+                <View style={{ flex: 1, marginLeft: 14 }}>
+                  <Text style={[F.body, { color: C.text, fontSize: 16, fontWeight: "700" }]} numberOfLines={1}>{m.name}</Text>
+                  <Text style={[F.small, { color: C.sub, marginTop: 2 }]} numberOfLines={1}>{n} song{n === 1 ? "" : "s"} · {describeSmart(m)}</Text>
+                </View>
+                <Icon name="chevron-forward" size={18} color={C.faint} />
+              </Tap>
+            );
+          })}
+          <Tap onPress={() => router.push("/smart-edit")} scale={0.985} style={ls.artist}>
+            <View style={[ls.newPl, { backgroundColor: alpha("#FFFFFF", 0.06) }]}><Icon name="add" size={24} color={C.sub} /></View>
+            <Text style={[F.body, { color: C.sub, fontSize: 15, fontWeight: "600", marginLeft: 14 }]}>New smart playlist</Text>
+          </Tap>
           {pls.length ? <Text style={[F.tiny, { color: C.faint, paddingHorizontal: 20, marginTop: 14, marginBottom: 4 }]}>YOUR PLAYLISTS</Text> : null}
         </>
       }

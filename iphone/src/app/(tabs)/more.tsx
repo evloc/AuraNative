@@ -8,13 +8,15 @@ import { artistsOf, fmtLong } from "@/lib/groups";
 import { fillAccents, findLostFiles, pickAndImport, readTags } from "@/lib/importer";
 import { autoFind } from "@/lib/lyrics";
 import { say, setJob } from "@/lib/jobs";
-import { cancelPairing, getSyncView, pair, syncNow, unpair, useSync } from "@/lib/favSync";
+import { useSync } from "@/lib/favSync";
+import { useOffers } from "@/lib/receive";
 import { usePlayer } from "@/lib/player";
 import { getState, setSettings, updateSongs, useHistory, useSettings, useSongs } from "@/lib/store";
 import { Song } from "@/lib/types";
 import { BAR_SPACE } from "@/ui/bar";
 import { Icon, IconName, Screen, SectionTitle, Tap, useAccent } from "@/ui/kit";
-import { askText, showSheet } from "@/ui/sheet";
+import { showSheet } from "@/ui/sheet";
+import { router } from "expo-router";
 import { sleepMenu } from "@/ui/sleep";
 import { confirmRemove } from "@/ui/songs";
 import { C, F, R } from "@/ui/theme";
@@ -27,6 +29,7 @@ export default function More() {
   const accent = useAccent();
   const sleepAt = usePlayer((p) => p.sleepAt);
   const sync = useSync();
+  const offers = useOffers().filter((o) => o.state === "new" || o.state === "getting");
 
   const [opened] = useState(Date.now);
   const stats = useMemo(() => {
@@ -109,15 +112,22 @@ export default function More() {
             onPress={sleepMenu} />
         </View>
 
-        <SectionTitle title="Your PC" />
+        <SectionTitle title="Your devices" />
         <View style={ms.group}>
-          <Item icon={sync.paired ? "sync-circle" : "sync-circle-outline"} accent={accent} last
-            label={sync.paired ? `Favorites sync with ${sync.peer || "your PC"}` : sync.pairing ? "Waiting for your PC…" : "Sync favorites with your PC"}
+          {offers.length ? (
+            <Item icon="download-outline" accent={accent}
+              label={`${offers[0].fromName} sent ${offers.reduce((n, o) => n + o.songs.length, 0)} song${offers.reduce((n, o) => n + o.songs.length, 0) === 1 ? "" : "s"}`}
+              sub={offers.some((o) => o.state === "getting") ? "Getting them…" : "Tap to download them to this phone"}
+              onPress={() => router.push("/account")} />
+          ) : null}
+          <Item icon={sync.paired ? "sync-circle" : "sync-circle-outline"} accent={accent}
+            label={sync.paired ? (sync.account ? `Signed in as ${sync.account}` : `Paired with ${sync.peer || "your PC"}`) : sync.pairing ? "Waiting for your PC…" : "Sign in to sync"}
             sub={sync.error ? sync.error
-              : sync.pairing ? "Click Allow on your PC. (AURA on the PC: Settings → iPhone favorites sync.)"
-              : sync.paired ? (sync.busy ? "Syncing…" : sync.lastSync ? `Last synced ${ago(sync.lastSync)} · hearts go both ways while AURA is open` : "Syncing soon…")
-              : "Hearts you give on the PC show up here and the other way round. Locked so only your PC and phone can read it."}
-            onPress={syncMenu} />
+              : sync.pairing ? "Click Allow on your PC."
+              : sync.paired ? (sync.busy ? "Syncing…" : sync.lastSync ? `Last synced ${ago(sync.lastSync)} · ${sync.peers.length ? sync.peers.join(", ") : "no other devices yet"}` : "Syncing soon…")
+              : "Favorites, plays, playlists and smart playlists on all your devices. Locked so only they can read it."}
+            onPress={() => router.push("/account")} />
+          <Item icon="stats-chart-outline" accent={accent} last label="Your stats" sub="Top songs and artists, minutes listened — your Wrapped" onPress={() => router.push("/stats")} />
         </View>
 
         <SectionTitle title="About" />
@@ -142,24 +152,6 @@ function Stat({ n, label, accent }: { n: string; label: string; accent: string }
 function ago(t: number): string {
   const s = Math.max(0, (Date.now() - t) / 1000);
   return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : new Date(t).toLocaleDateString();
-}
-
-function syncMenu() {
-  const v = getSyncView();
-  if (v.pairing) { showSheet({ title: "Waiting for your PC", sub: "Click Allow on the PC", items: [{ label: "Stop waiting", icon: "close-circle-outline", onPress: cancelPairing }] }); return; }
-  if (v.paired) {
-    showSheet({ title: `Synced with ${v.peer || "your PC"}`, sub: "Hearts go both ways while AURA is open on both", items: [
-      { label: "Sync now", icon: "sync-outline", onPress: syncNow },
-      { label: "Stop syncing (unpair)", icon: "unlink-outline", danger: true, onPress: () => Platform.OS === "web" ? void unpair() : Alert.alert("Stop syncing?", "Your favorites stay as they are on both. To sync again, pair again from the PC.", [{ text: "Cancel", style: "cancel" }, { text: "Stop syncing", style: "destructive", onPress: () => void unpair() }]) },
-    ] });
-    return;
-  }
-  askText({
-    title: "Pair with your PC",
-    sub: "On the PC: AURA → Settings → iPhone favorites sync → Pair. Type the code it shows.",
-    placeholder: "K7QM-2XP9-RT", ok: "Pair",
-    onDone: (t) => { void pair(t).then((err) => { if (err) say(err); else say("Now click Allow on your PC"); }); },
-  });
 }
 
 function Item({ icon, label, sub, onPress, accent, last }: { icon: IconName; label: string; sub?: string; onPress: () => void; accent: string; last?: boolean }) {

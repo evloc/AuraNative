@@ -8,7 +8,11 @@ import { searchCovers, urls } from "../src/lib/coverSites";
 import { bareTitle, lineAt, parse } from "../src/lib/lrc";
 import { decodePng, pickAccent } from "../src/lib/png";
 import { clockOf, qClear, qMove, qRemove, qToEnd, qToNext, sleepLeft, sleepVolume } from "../src/lib/queueCore";
-import { smartSongs } from "../src/lib/smart";
+import { MySmart, describeSmart, runSmart, smartSongs } from "../src/lib/smart";
+import { stats } from "../src/lib/stats";
+import { Assembler, MAX_NOTE, accountKey, accountName, accountProblem, hex, keepHidden, monthOf, open, seal, songKey, split, topicOf } from "../src/lib/syncCore";
+import { Song } from "../src/lib/types";
+import { pbkdf2Sync, randomBytes } from "node:crypto";
 import { RoomClient, codeServer, findCode, normalizeCode, parseInvite, roomLyricsToLrc } from "../src/lib/roomCore";
 
 let pass = 0, fail = 0;
@@ -153,8 +157,84 @@ function queueSleepSmart() {
   ok(ids("forgotten") === "de", "Forgotten favorites (not played in a month): " + ids("forgotten"));
 }
 
+// 1.0.6: your own smart playlists, Your stats, and the pieces of the sign-in sync
+async function update106() {
+  const now = Date.UTC(2026, 11, 19, 12);
+  const day = 86400000;
+  const mk = (id: string, title: string, artist: string, x: Partial<Song> = {}): Song => ({ id, title, artist, addedAt: now - 10 * day, plays: 0, duration: 180, ...x });
+  const lib = [
+    mk("a", "Lucid Dreams", "Juice WRLD", { plays: 9, duration: 240, year: 2018, favorite: true, addedAt: now - 1 * day }),
+    mk("b", "Robbery", "Juice WRLD", { plays: 3, duration: 240, year: 2019, addedAt: now - 2 * day }),
+    mk("c", "Short one", "Someone", { plays: 5, duration: 90, year: 2020, addedAt: now - 3 * day }),
+    mk("d", "Long one", "Other Artist", { plays: 1, duration: 400, favorite: true, addedAt: now - 40 * day }),
+    mk("e", "Never", "Juice WRLD & Friend", { duration: 200, addedAt: now - 50 * day }),
+  ];
+  const ids = (l: Song[]) => l.map((s) => s.id).join("");
+  const juice: MySmart = { id: "x", name: "Juice", any: false, rules: [{ f: "artist", o: "contains", v: "juice" }, { f: "length", o: "gt", v: "3" }], sort: "plays", limit: 0 };
+  ok(ids(runSmart(juice, lib, now)) === "abe", "smart playlist, all rules: Juice WRLD and over 3 minutes, most played first: " + ids(runSmart(juice, lib, now)));
+  ok(describeSmart(juice) === "Artist contains juice and Length (minutes) is more than 3", "and it's described in words: " + describeSmart(juice));
+  const anyOf: MySmart = { id: "y", name: "Faves or new", any: true, rules: [{ f: "fav", o: "yes", v: "" }, { f: "added", o: "within", v: "7" }], sort: "added", limit: 3 };
+  ok(ids(runSmart(anyOf, lib, now)) === "abc", "any rule: favorites or added this week, newest first, top 3: " + ids(runSmart(anyOf, lib, now)));
+  ok(describeSmart(anyOf).includes(" or ") && describeSmart({ ...anyOf, rules: [] }) === "every song", "\"or\" between rules, and no rules is every song");
+  ok(ids(runSmart({ ...juice, rules: [{ f: "artist", o: "contains", v: "" }] }, lib, now)).length === 5, "a rule with nothing filled in is left out");
+
+  // stats: this phone's history plus the other devices' months (from the sync)
+  const thisMonth = monthOf(now), lastMonth = monthOf(now - 25 * day);
+  const history = [
+    { id: "a", at: now - day }, { id: "a", at: now - 2 * day }, { id: "c", at: now - 3 * day },
+    { id: "b", at: now - 25 * day },
+  ];
+  const kA = songKey("Lucid Dreams", "Juice WRLD"), kOnlyPc = songKey("Only on PC", "PC Artist");
+  const other = {
+    months: new Map([[kA, new Map([[thisMonth, 3]])], [kOnlyPc, new Map([[thisMonth, 2], [lastMonth, 1]])]]),
+    names: { [kOnlyPc]: { ti: "Only on PC", ar: "PC Artist", d: 300 } },
+  };
+  const m = stats("month", lib, history, other, new Date(now));
+  ok(m.label === "December 2026" && m.plays === 8, `this month: here 3 + other devices 5 = ${m.plays} plays (${m.label})`);
+  ok(m.minutes === Math.round((5 * 240 + 90 + 2 * 300) / 60), "minutes from each song's length: " + m.minutes);
+  ok(m.topSongs[0].title === "Lucid Dreams" && m.topSongs[0].plays === 5 && m.topSongs[1].title === "Only on PC" && !m.topSongs[1].id, "top songs count other devices' plays, songs only on another device included (not playable here)");
+  ok(m.topArtists[0].name === "Juice WRLD" && m.artists === 3, "top artist: " + m.topArtists[0].name + `, ${m.artists} artists`);
+  const lm = stats("lastmonth", lib, history, other, new Date(now));
+  ok(lm.plays === 2 && lm.label === "November 2026", `last month: ${lm.plays} plays (${lm.label})`);
+  const all = stats("all", lib, history, other, new Date(now));
+  ok(all.plays === 18 + 3, "all time: every play count here plus songs only elsewhere: " + all.plays);
+  ok(all.months.length === 12 && all.months[11].month === thisMonth && all.months[11].plays === 3 + 5 && all.months[10].plays === 2, "12 months of bars, other devices included");
+  ok(stats("year", lib, history, other, new Date(now)).label === "2026", "this year");
+
+  // long notes go in pieces and come back whole
+  const rnd = (n: number) => new Uint8Array(randomBytes(n));
+  const secret = rnd(32);
+  const big = seal(secret, { k: "plays", plays: Array.from({ length: 120 }, (_, i) => ({ h: "h" + i, m: "", n: i, t: i, ti: "Some song title number " + i, ar: "An artist" })) }, rnd);
+  const pieces = split(big, rnd);
+  ok(big.length > MAX_NOTE && pieces.length >= 2 && pieces.every((p) => p.length <= MAX_NOTE), `a ${big.length}-letter note goes in ${pieces.length} pieces, each small enough`);
+  const asm = new Assembler();
+  const shuffled = [...pieces].reverse();
+  const outs = shuffled.map((p) => asm.add(p, now));
+  ok(outs.slice(0, -1).every((x) => x === null) && outs[outs.length - 1] === big, "pieces in any order come back as the whole note");
+  ok((open(secret, outs[outs.length - 1]!)?.plays?.length ?? 0) === 120, "and it opens");
+  const asm2 = new Assembler();
+  ok(pieces.slice(1).map((p) => asm2.add(p, now)).every((x) => x === null), "a missing piece: nothing comes out");
+  ok(split("v1.short", rnd).length === 1 && new Assembler().add("v1.short", now) === "v1.short" && new Assembler().add("hello", now) === null, "short notes stay whole; anything else is ignored");
+
+  // a playlist keeps songs this device doesn't have
+  const here = new Set(["a", "b", "c"]);
+  ok(keepHidden(["a", "x", "b"], ["a", "b"], here).join() === "a,x,b", "unchanged here: kept as it was (with the hidden song where it was)");
+  ok(keepHidden(["a", "x", "b"], ["b", "c"], here).join() === "b,c,x", "changed here: your songs in your order, then the ones this phone doesn't have");
+
+  // fingerprints, names, passwords, and the key (must match the PC: 4e1d18aa…)
+  ok(songKey("Lucid Dreams (feat. X)", "Juice WRLD, Lil Uzi Vert") === "1e1a71b8bf4ce996" && songKey("Café", "Beyoncé") === "cc87fa39c1c2ba26", "song fingerprints don't change between versions");
+  ok(accountName("  Evan   Smith ") === "evan smith", "names: spaces and capitals don't matter");
+  ok(accountProblem("ev", "longenough") !== null && accountProblem("evan", "short") !== null && accountProblem("evan", "longenough") === null, "a name needs 3 letters and a password 8 characters");
+  const key = await accountKey("  Evan ", "correct horse battery");
+  const want = "4e1d18aaf5eb201eed4304587bf894f7806e636c8f8cccaeb5a14557caf6584f";
+  ok(hex(key) === want && pbkdf2Sync("correct horse battery", "aura account v1|evan", 100000, 32, "sha256").toString("hex") === want, "the key from name + password is the standard one (PBKDF2, 100,000 rounds): " + hex(key).slice(0, 16) + "…");
+  ok(topicOf(key) === "aura-sync-75eeae2b3272fef5572155a7914ae293", "and its message board name: " + topicOf(key));
+  ok(hex(await accountKey("evan", "correct horse batterY")) !== want, "a different password gives a different key");
+}
+
 (async () => {
   queueSleepSmart();
+  await update106();
   await lyrics();
   await colors();
   await covers();

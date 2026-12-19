@@ -4,6 +4,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSyncExternalStore } from "react";
 
 import { deleteFile, rebase } from "./files";
+import type { MySmart } from "./smart";
 import { DefaultSettings, HistoryEntry, Playlist, Settings, Song } from "./types";
 
 const KEYS = {
@@ -11,6 +12,7 @@ const KEYS = {
   playlists: "AURA2_PLAYLISTS",
   history: "AURA2_HISTORY",
   settings: "AURA2_SETTINGS",
+  smart: "AURA2_SMART",
 };
 // the first iPhone AURA's saved library, brought over once
 const OLD = { songs: "AURA_MUSIC_LIBRARY", playlists: "AURA_PLAYLISTS", history: "AURA_LISTENING_HISTORY" };
@@ -22,9 +24,10 @@ type State = {
   playlists: Playlist[];
   history: HistoryEntry[];
   settings: Settings;
+  smart: MySmart[];
 };
 
-let state: State = { ready: false, songs: [], byId: new Map(), playlists: [], history: [], settings: { ...DefaultSettings } };
+let state: State = { ready: false, songs: [], byId: new Map(), playlists: [], history: [], settings: { ...DefaultSettings }, smart: [] };
 const listeners = new Set<() => void>();
 
 function set(next: Partial<State>, save: (keyof typeof KEYS)[] = []) {
@@ -45,16 +48,18 @@ export const useSong = (id: string | undefined) => useStore((s) => (id ? s.byId.
 export const usePlaylists = () => useStore((s) => s.playlists);
 export const useSettings = () => useStore((s) => s.settings);
 export const useHistory = () => useStore((s) => s.history);
+export const useSmartLists = () => useStore((s) => s.smart);
 export const useReady = () => useStore((s) => s.ready);
 export const getSong = (id: string | undefined) => (id ? state.byId.get(id) : undefined);
 
 // ---- saving: a moment after the last change, so a burst of changes is one write
+const valueOf = (k: keyof typeof KEYS) => (k === "songs" ? state.songs : k === "playlists" ? state.playlists : k === "history" ? state.history : k === "smart" ? state.smart : state.settings);
 const timers: Partial<Record<keyof typeof KEYS, ReturnType<typeof setTimeout>>> = {};
 function schedule(k: keyof typeof KEYS) {
   if (timers[k]) clearTimeout(timers[k]);
   timers[k] = setTimeout(() => {
     timers[k] = undefined;
-    const v = k === "songs" ? state.songs : k === "playlists" ? state.playlists : k === "history" ? state.history : state.settings;
+    const v = valueOf(k);
     AsyncStorage.setItem(KEYS[k], JSON.stringify(v)).catch((e) => console.warn("AURA couldn't save", k, e));
   }, 700);
 }
@@ -63,7 +68,7 @@ export async function flushSaves() {
   for (const k of Object.keys(timers) as (keyof typeof KEYS)[]) {
     if (!timers[k]) continue;
     clearTimeout(timers[k]); timers[k] = undefined;
-    const v = k === "songs" ? state.songs : k === "playlists" ? state.playlists : k === "history" ? state.history : state.settings;
+    const v = valueOf(k);
     await AsyncStorage.setItem(KEYS[k], JSON.stringify(v)).catch(() => {});
   }
 }
@@ -85,6 +90,7 @@ export async function load() {
   let playlists = await read<Playlist[]>(KEYS.playlists);
   let history = await read<HistoryEntry[]>(KEYS.history);
   const settings = { ...DefaultSettings, ...((await read<Settings>(KEYS.settings)) ?? {}) };
+  const smart = (await read<MySmart[]>(KEYS.smart)) ?? [];
   const migrate: (keyof typeof KEYS)[] = [];
   if (!songs) {
     // the first iPhone AURA's library
@@ -130,7 +136,7 @@ export async function load() {
     return { ...s, uri, coverUri };
   });
   if (fixed && !migrate.includes("songs")) migrate.push("songs");
-  set({ ready: true, songs, playlists: playlists ?? [], history: history ?? [], settings }, migrate);
+  set({ ready: true, songs, playlists: playlists ?? [], history: history ?? [], settings, smart: Array.isArray(smart) ? smart.filter((x) => x && typeof x.id === "string" && Array.isArray(x.rules)) : [] }, migrate);
 }
 
 // ---- songs
@@ -169,7 +175,7 @@ export function notePlayed(id: string) {
   const at = Date.now();
   set({
     songs: state.songs.map((x) => (x.id === id ? { ...x, plays: (x.plays || 0) + 1, lastPlayed: at } : x)),
-    history: [{ id, at }, ...state.history].slice(0, 1000),
+    history: [{ id, at }, ...state.history].slice(0, 5000),
   }, ["songs", "history"]);
 }
 
@@ -190,6 +196,27 @@ export function addToPlaylist(id: string, songIds: string[]) {
 }
 export function setPlaylistSongs(id: string, songIds: string[]) {
   set({ playlists: state.playlists.map((p) => (p.id === id ? { ...p, songIds } : p)) }, ["playlists"]);
+}
+
+// replace them all at once (favorites sync: playlists from your other devices)
+export function setPlaylists(playlists: Playlist[]) {
+  set({ playlists }, ["playlists"]);
+}
+
+// ---- smart playlists you made
+export function newSmart(l: Omit<MySmart, "id">): string {
+  const id = "sm-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  set({ smart: [...state.smart, { ...l, id }] }, ["smart"]);
+  return id;
+}
+export function updateSmart(id: string, l: Partial<MySmart>) {
+  set({ smart: state.smart.map((x) => (x.id === id ? { ...x, ...l, id } : x)) }, ["smart"]);
+}
+export function deleteSmart(id: string) {
+  set({ smart: state.smart.filter((x) => x.id !== id) }, ["smart"]);
+}
+export function setSmartLists(smart: MySmart[]) {
+  set({ smart }, ["smart"]);
 }
 
 // ---- settings

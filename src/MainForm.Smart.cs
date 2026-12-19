@@ -16,6 +16,7 @@ namespace Aura
                 l.Id = Prefs.SmartLists.Count == 0 ? 1 : Prefs.SmartLists.Max(x => x.Id) + 1;
                 Prefs.SmartLists.Add(l);
                 Prefs.Save();
+                FavSync?.ListsChanged();
                 Side.Invalidate();
                 Go(new Route("smart", "c" + l.Id));
             }
@@ -28,6 +29,7 @@ namespace Aura
                 if (f.ShowDialog(this) != DialogResult.OK || f.Result == null) return;
                 l.Name = f.Result.Name; l.Any = f.Result.Any; l.Rules = f.Result.Rules; l.Sort = f.Result.Sort; l.Limit = f.Result.Limit;
                 Prefs.Save();
+                FavSync?.ListsChanged();
                 Side.Invalidate();
                 if (Current?.Kind == "smart" && Current.Key == "c" + l.Id && Page is TrackPage tp) tp.Reload(); else Go(new Route("smart", "c" + l.Id));
             }
@@ -38,6 +40,7 @@ namespace Aura
             if (MessageBox.Show(this, "Delete the smart playlist \"" + l.Name + "\"? The songs stay in your library.", "Delete smart playlist", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             Prefs.SmartLists.Remove(l);
             Prefs.Save();
+            FavSync?.ListsChanged();
             Side.Invalidate();
             if (Current?.Kind == "smart" && Current.Key == "c" + l.Id) Go(new Route("home"));
         }

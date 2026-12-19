@@ -181,6 +181,7 @@ namespace Aura
             CloseMore();
             control?.Dispose(); control = null;
             FavSync?.Dispose();
+            Sender?.Dispose();
             foreach (var w in watchers) w.Dispose();
             base.OnFormClosing(e);
         }
@@ -600,6 +601,7 @@ namespace Aura
             m.Items.Add(Menus.Item("Play next", () => { Player.PlayNext(ids); Toast(one != null ? "Playing next: " + one.Name : "Playing " + tracks.Count + " songs next"); }));
             m.Items.Add(Menus.Item("Add to up next", () => { Player.AddToQueue(ids); Toast(one != null ? "Added to up next: " + one.Name : "Added " + tracks.Count + " songs to up next"); }));
             if (Room != null) m.Items.Add(Menus.Item(Room.IsHost ? "Add to the room" : "Send to the room", () => AddToRoom(tracks)));
+            if (FavSync?.Paired == true) m.Items.Add(SendToPhoneItem(tracks));
             m.Items.Add(Menus.Item(one != null ? "Start song radio" : "Start radio from these songs", () =>
             {
                 int n = Player.StartRadio(tracks);

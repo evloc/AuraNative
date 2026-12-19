@@ -211,40 +211,96 @@ namespace Aura
     sealed class StatsPage : Canvas
     {
         readonly IShell shell;
-        int days = 30;       // 7, 30, 365, 0 = all time
+string period = "month";      // week, month (this calendar month), lastmonth, year (this year), all
         public StatsPage(IShell shell) { this.shell = shell; }
         public void Reload() => Invalidate();
+
+        // a song in the stats: here (t), or only on your other devices (name from the sync)
+        sealed class Row { public string Key; public Track T; public string Title, Artist; public double Dur; public int N; }
 
         protected override void Draw(Graphics g, RectangleF view)
         {
             var lib = shell.Lib;
+            var sync = (shell as MainForm)?.FavSync;
             float pad = Theme.F(28), y = Theme.F(8);
             Theme.Write(g, "Stats", Theme.Font(34, FontStyle.Bold), Theme.Text, new RectangleF(pad, y + Theme.F(24), Width - pad * 2, Theme.F(48)));
             y += Theme.F(84);
             float px = pad;
-            foreach (var (d, label) in new[] { (7, "Week"), (30, "Month"), (365, "Year"), (0, "All time") })
+            foreach (var (d, label) in new[] { ("week", "Last 7 days"), ("month", "This month"), ("lastmonth", "Last month"), ("year", "This year"), ("all", "All time") })
             {
                 var dd = d;
-                var r = Pill(g, "p:" + d, px, y, label, () => { days = dd; Invalidate(); }, days == d, null, 34);
+                var r = Pill(g, "p:" + d, px, y, label, () => { period = dd; Invalidate(); }, period == d, null, 34);
                 px = r.Right + Theme.F(8);
             }
             y += Theme.F(56);
 
-            double now = Library.Now, from = days == 0 ? 0 : now - days * 86400.0;
-            // plays in the period: from the play history; "All time" also counts plays brought over from the first AURA
-            var hist = lib.Db.Rows("SELECT track_id, ts FROM history WHERE ts >= ?", from).Select(r => (id: Conv.L(r[0]), ts: Conv.D(r[1]))).ToList();
-            Dictionary<long, int> counts;
-            if (days == 0) counts = lib.Tracks.Where(t => t.Plays > 0).ToDictionary(t => t.Id, t => t.Plays);
-            else counts = hist.GroupBy(h => h.id).ToDictionary(x => x.Key, x => x.Count());
-            int plays = counts.Values.Sum();
-            double secs = counts.Sum(kv => (lib.Get(kv.Key)?.Duration ?? 0) * kv.Value);
-            var topSongs = counts.Where(kv => lib.Get(kv.Key) != null).OrderByDescending(kv => kv.Value).Take(10).Select(kv => (t: lib.Get(kv.Key), n: kv.Value)).ToList();
-            var topArtists = counts.Where(kv => lib.Get(kv.Key) != null).GroupBy(kv => lib.Get(kv.Key).ArtistKey)
-                .Select(x => (name: Library.BestSpelling(x.GroupBy(kv => lib.Get(kv.Key).MainArtist).ToDictionary(s => s.Key, s => s.Count())), n: x.Sum(kv => kv.Value), cover: lib.Get(x.OrderByDescending(kv => lib.Get(kv.Key).HasArt).First().Key))).OrderByDescending(x => x.n).Take(6).ToList();
+            var today = DateTime.Today;
+            DateTime m0 = new DateTime(today.Year, today.Month, 1);
+            DateTime start = period == "week" ? today.AddDays(-6) : period == "month" ? m0 : period == "lastmonth" ? m0.AddMonths(-1) : period == "year" ? new DateTime(today.Year, 1, 1) : DateTime.MinValue;
+            DateTime end = period == "lastmonth" ? m0 : today.AddDays(1);
+            Func<DateTime, double> unix = dt => (dt.ToUniversalTime() - new DateTime(1970, 1, 1)).TotalSeconds;
+            double from = period == "all" ? 0 : unix(start), to = unix(end), now = Library.Now;
+            string label_ = period == "week" ? "The last 7 days" : period == "month" ? today.ToString("MMMM yyyy") : period == "lastmonth" ? m0.AddMonths(-1).ToString("MMMM yyyy") : period == "year" ? today.Year.ToString() : "All time";
+            Func<string, bool> inPeriod = m => period == "all" || (period != "week" && string.CompareOrdinal(m, start.ToString("yyyy-MM")) >= 0 && string.CompareOrdinal(m, end.AddDays(-1).ToString("yyyy-MM")) <= 0);
+
+            // plays in the period: this PC's play history, plus (by month) your other devices'; "All time" counts every play known
+            var hist = lib.Db.Rows("SELECT track_id, ts FROM history WHERE ts >= ? AND ts < ?", from, to).Select(r => (id: Conv.L(r[0]), ts: Conv.D(r[1]))).ToList();
+            var rows = new Dictionary<string, Row>();
+            var byKey = new Dictionary<string, Track>();
+            foreach (var t in lib.Tracks) { var k = SyncLock.KeyOf(t); if (!byKey.ContainsKey(k)) byKey[k] = t; }
+            Row Get(string k)
+            {
+                if (rows.TryGetValue(k, out var r)) return r;
+                byKey.TryGetValue(k, out var t);
+                var nm = t == null ? sync?.NameOf(k) : null;
+                return rows[k] = new Row { Key = k, T = t, Title = t?.Name ?? nm?.Ti ?? "A song on your other device", Artist = t?.ArtistName ?? nm?.Ar ?? "", Dur = t?.Duration ?? nm?.D ?? 0 };
+            }
+            var remoteMonths = sync?.Paired == true ? sync.RemoteMonths() : new Dictionary<string, Dictionary<string, int>>();
+            if (period == "all")
+            {
+                foreach (var t in lib.Tracks.Where(t => t.Plays > 0)) Get(SyncLock.KeyOf(t)).N += t.Plays;
+                foreach (var kv in remoteMonths) if (!byKey.ContainsKey(kv.Key)) Get(kv.Key).N += kv.Value.Values.Sum();
+            }
+            else
+            {
+                foreach (var h in hist) { var t = lib.Get(h.id); if (t != null) Get(SyncLock.KeyOf(t)).N++; }
+                if (period != "week") foreach (var kv in remoteMonths) foreach (var mm in kv.Value) if (inPeriod(mm.Key)) Get(kv.Key).N += mm.Value;
+            }
+            var counted = rows.Values.Where(r => r.N > 0).ToList();
+            int plays = counted.Sum(r => r.N);
+            double secs = counted.Sum(r => r.Dur * r.N);
+            var topSongs = counted.OrderByDescending(r => r.N).Take(10).ToList();
+            var topArtists = counted.Where(r => r.Artist.Length > 0)
+                .GroupBy(r => r.T != null ? r.T.ArtistKey : Library.ArtistKeyOf(r.Artist.Split(new[] { ",", "&", " feat", " ft." }, StringSplitOptions.None)[0].Trim()))
+                .Select(x => (name: x.Select(r => r.T?.MainArtist ?? r.Artist.Split(new[] { ",", "&", " feat", " ft." }, StringSplitOptions.None)[0].Trim()).GroupBy(n => n).OrderByDescending(n => n.Count()).First().Key, n: x.Sum(r => r.N), cover: x.Select(r => r.T).FirstOrDefault(t => t != null && t.HasArt) ?? x.Select(r => r.T).FirstOrDefault(t => t != null)))
+                .OrderByDescending(x => x.n).Take(6).ToList();
+
+            // Wrapped: the period in one look
+            if (plays > 0)
+            {
+                var hr = new RectangleF(pad, y, Width - pad * 2, Theme.F(150));
+                using (var br = new System.Drawing.Drawing2D.LinearGradientBrush(hr, Theme.Mix(Theme.Accent, Theme.Bg, 0.45f), Theme.Mix(Theme.Accent, Theme.Bg, 0.85f), 20f))
+                using (var path = Theme.Round(hr, Theme.F(20))) g.FillPath(br, path);
+                Theme.Write(g, label_.ToUpperInvariant() + (sync?.Paired == true && period != "week" ? "  ·  ALL YOUR DEVICES" : ""), Theme.Font(12, FontStyle.Regular, true), Theme.Text, new RectangleF(hr.X + Theme.F(26), hr.Y + Theme.F(20), hr.Width - Theme.F(52), Theme.F(20)));
+                Theme.Write(g, ((int)(secs / 60)).ToString("N0"), Theme.Font(46, FontStyle.Bold), Color.White, new RectangleF(hr.X + Theme.F(22), hr.Y + Theme.F(44), Theme.F(320), Theme.F(64)));
+                Theme.Write(g, "minutes listened", Theme.Font(14), Theme.Text, new RectangleF(hr.X + Theme.F(26), hr.Y + Theme.F(106), Theme.F(300), Theme.F(24)));
+                float rx = hr.X + Math.Max(Theme.F(360), hr.Width * 0.42f);
+                if (topSongs.Count > 0)
+                {
+                    Theme.Write(g, "TOP SONG", Theme.Font(11, FontStyle.Regular, true), Theme.Text, new RectangleF(rx, hr.Y + Theme.F(30), hr.Right - rx - Theme.F(20), Theme.F(18)));
+                    Theme.Write(g, topSongs[0].Title, Theme.Font(20, FontStyle.Bold), Color.White, new RectangleF(rx, hr.Y + Theme.F(48), hr.Right - rx - Theme.F(20), Theme.F(30)));
+                }
+                if (topArtists.Count > 0)
+                {
+                    Theme.Write(g, "TOP ARTIST", Theme.Font(11, FontStyle.Regular, true), Theme.Text, new RectangleF(rx, hr.Y + Theme.F(86), hr.Right - rx - Theme.F(20), Theme.F(18)));
+                    Theme.Write(g, topArtists[0].name, Theme.Font(20, FontStyle.Bold), Color.White, new RectangleF(rx, hr.Y + Theme.F(104), hr.Right - rx - Theme.F(20), Theme.F(30)));
+                }
+                y += hr.Height + Theme.F(22);
+            }
 
             // cards
             int cols = 4; float gap = Theme.F(14), cw = (Width - pad * 2 - gap * (cols - 1)) / cols, ch = Theme.F(96);
-            var cards = new[] { ("Listening time", secs < 60 ? "—" : Theme.Long(secs)), ("Plays", plays.ToString("N0")), ("Songs", counts.Count.ToString("N0")), ("Top artist", topArtists.Count > 0 ? topArtists[0].name : "—") };
+            var cards = new[] { ("Listening time", secs < 60 ? "—" : Theme.Long(secs)), ("Plays", plays.ToString("N0")), ("Songs", counted.Count.ToString("N0")), ("Artists", topArtists.Count == 0 ? "—" : counted.Where(r => r.Artist.Length > 0).Select(r => r.T != null ? r.T.ArtistKey : r.Artist.ToLowerInvariant()).Distinct().Count().ToString("N0")) };
             for (int i = 0; i < cards.Length; i++)
             {
                 var r = new RectangleF(pad + i * (cw + gap), y, cw, ch);
@@ -256,34 +312,33 @@ namespace Aura
 
             if (plays == 0)
             {
-                Theme.Write(g, days == 0 ? "No plays yet. A song counts once you've listened to half of it (or 30 seconds)." : "Nothing played in this time yet.", Theme.Font(15), Theme.Sub, new RectangleF(pad, y, Width - pad * 2, Theme.F(30)));
+                Theme.Write(g, period == "all" ? "No plays yet. A song counts once you've listened to half of it (or 30 seconds)." : "Nothing played in this time yet.", Theme.Font(15), Theme.Sub, new RectangleF(pad, y, Width - pad * 2, Theme.F(30)));
                 ContentHeight = y + Theme.F(80);
                 return;
             }
 
             // plays per day (or per month for a year / all time)
-            if (days != 0 || hist.Count > 0)
             {
-                Theme.Write(g, days == 365 || days == 0 ? "Plays by month" : "Plays by day", Theme.Font(19, FontStyle.Bold), Theme.Text, new RectangleF(pad, y, Width, Theme.F(28)));
+                bool monthly = period == "year" || period == "all";
+                Theme.Write(g, monthly ? "Plays by month" : "Plays by day", Theme.Font(19, FontStyle.Bold), Theme.Text, new RectangleF(pad, y, Width, Theme.F(28)));
                 y += Theme.F(40);
-                bool monthly = days == 365 || days == 0;
                 var buckets = new List<(string label, int n)>();
-                var today = DateTime.Today;
                 if (!monthly)
-                    for (int i = days - 1; i >= 0; i--)
+                    for (var d = start; d < end; d = d.AddDays(1))
                     {
-                        var d = today.AddDays(-i);
-                        double a = (d.ToUniversalTime() - new DateTime(1970, 1, 1)).TotalSeconds, b = a + 86400;
-                        buckets.Add((days == 7 ? d.ToString("ddd") : d.Day.ToString(), hist.Count(h => h.ts >= a && h.ts < b)));
+                        double a = unix(d), b = a + 86400;
+                        buckets.Add((period == "week" ? d.ToString("ddd") : d.Day.ToString(), hist.Count(h => h.ts >= a && h.ts < b)));
                     }
                 else
                 {
-                    int months = days == 365 ? 12 : Math.Max(1, Math.Min(36, (int)Math.Ceiling((now - (hist.Count > 0 ? hist.Min(h => h.ts) : now)) / (30 * 86400.0)) + 1));
-                    for (int i = months - 1; i >= 0; i--)
+                    var allHist = period == "all" ? hist : lib.Db.Rows("SELECT ts FROM history WHERE ts >= ?", unix(m0.AddMonths(-11))).Select(r => (id: 0L, ts: Conv.D(r[0]))).ToList();
+                    for (int i = 11; i >= 0; i--)
                     {
-                        var m0 = new DateTime(today.Year, today.Month, 1).AddMonths(-i);
-                        double a = (m0.ToUniversalTime() - new DateTime(1970, 1, 1)).TotalSeconds, b = (m0.AddMonths(1).ToUniversalTime() - new DateTime(1970, 1, 1)).TotalSeconds;
-                        buckets.Add((m0.ToString("MMM"), hist.Count(h => h.ts >= a && h.ts < b)));
+                        var mm = m0.AddMonths(-i);
+                        double a = unix(mm), b = unix(mm.AddMonths(1));
+                        string key = mm.ToString("yyyy-MM");
+                        int n = allHist.Count(h => h.ts >= a && h.ts < b) + remoteMonths.Values.Sum(x => x.TryGetValue(key, out var c) ? c : 0);
+                        buckets.Add((mm.ToString("MMM"), n));
                     }
                 }
                 float chartH = Theme.F(150), cwid = Width - pad * 2;
@@ -307,22 +362,22 @@ namespace Aura
             float ly = y;
             Theme.Write(g, "Top songs", Theme.Font(19, FontStyle.Bold), Theme.Text, new RectangleF(pad, ly, lw, Theme.F(28)));
             ly += Theme.F(40);
-            var ids = topSongs.Select(x => x.t.Id).ToList();
+            var ids = topSongs.Where(x => x.T != null).Select(x => x.T.Id).ToList();
             for (int i = 0; i < topSongs.Count; i++)
             {
-                var (t, n) = topSongs[i];
+                var row = topSongs[i]; var t = row.T; int n = row.N;
                 var r = new RectangleF(pad - Theme.F(8), ly, lw + Theme.F(16), Theme.F(52));
                 string id = "s:" + i;
                 if (Hover(id)) Theme.Fill(g, Theme.Surface, r, Theme.F(8));
                 Theme.Write(g, (i + 1).ToString(), Theme.Font(14, FontStyle.Bold), Theme.Faint, new RectangleF(pad, ly, Theme.F(28), Theme.F(52)), Theme.Center);
                 var ar = new RectangleF(pad + Theme.F(36), ly + Theme.F(6), Theme.F(40), Theme.F(40));
-                var img = Art.Get(t);
-                if (img != null) Theme.Image(g, img, ar, Theme.F(5)); else Theme.NoArt(g, ar, Theme.F(5), t.Id);
-                Theme.Write(g, t.Name, Theme.Font(14, FontStyle.Regular, true), Theme.Text, new RectangleF(ar.Right + Theme.F(12), ly + Theme.F(6), lw - Theme.F(200), Theme.F(20)));
-                Theme.Write(g, t.ArtistName, Theme.Font(12.5f), Theme.Sub, new RectangleF(ar.Right + Theme.F(12), ly + Theme.F(27), lw - Theme.F(200), Theme.F(18)));
+                var img = t == null ? null : Art.Get(t);
+                if (img != null) Theme.Image(g, img, ar, Theme.F(5)); else Theme.NoArt(g, ar, Theme.F(5), row.Key.GetHashCode());
+                Theme.Write(g, row.Title, Theme.Font(14, FontStyle.Regular, true), t != null ? Theme.Text : Theme.Sub, new RectangleF(ar.Right + Theme.F(12), ly + Theme.F(6), lw - Theme.F(200), Theme.F(20)));
+                Theme.Write(g, row.Artist + (t == null ? "  ·  not on this PC" : ""), Theme.Font(12.5f), Theme.Sub, new RectangleF(ar.Right + Theme.F(12), ly + Theme.F(27), lw - Theme.F(200), Theme.F(18)));
                 Theme.Write(g, Theme.Count(n, "play"), Theme.Font(13), Theme.Sub, new RectangleF(pad, ly, lw, Theme.F(52)), Theme.Right);
-                int k = i;
-                AddHit(id, r, () => shell.Player.PlayList(ids, k), "Play");
+                int k = t == null ? -1 : ids.IndexOf(t.Id);
+                if (t != null) AddHit(id, r, () => shell.Player.PlayList(ids, k), "Play");
                 ly += Theme.F(54);
             }
             float ay = side ? y : ly + Theme.F(24), ax = side ? pad * 2 + lw : pad, aw = side ? Width - pad * 3 - lw : Width - pad * 2;
@@ -334,7 +389,7 @@ namespace Aura
                 string id = "a:" + name;
                 if (Hover(id)) Theme.Fill(g, Theme.Surface, r, Theme.F(8));
                 var ar = new RectangleF(ax, ay + Theme.F(6), Theme.F(48), Theme.F(48));
-                var img = Art.Get(cover);
+                var img = cover == null ? null : Art.Get(cover);
                 if (img != null) Theme.Image(g, img, ar, 0, true); else Theme.NoArt(g, ar, 0, name.GetHashCode(), true, "artist");
                 Theme.Write(g, name, Theme.Font(14.5f, FontStyle.Regular, true), Theme.Text, new RectangleF(ar.Right + Theme.F(14), ay, aw - Theme.F(150), Theme.F(60)));
                 Theme.Write(g, Theme.Count(n, "play"), Theme.Font(13), Theme.Sub, new RectangleF(ax, ay, aw, Theme.F(60)), Theme.Right);

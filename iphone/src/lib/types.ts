@@ -12,7 +12,8 @@ export type Song = {
   accent?: string;            // the color picked from the cover ("" = none found)
   duration?: number;          // seconds
   addedAt: number;
-  plays: number;
+  plays: number;              // all plays, on this phone and (rplays of them) on your other devices
+  rplays?: number;            // plays from your other devices (synced)
   lastPlayed?: number;
   favorite?: boolean;
   rating?: number;            // 0-5
@@ -27,6 +28,8 @@ export type Playlist = {
   name: string;
   songIds: string[];
   createdAt: number;
+  syncId?: string;            // the same playlist on your other devices
+  keys?: string[];            // its songs by fingerprint, with the ones this phone doesn't have (synced)
 };
 
 export type Settings = {

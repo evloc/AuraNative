@@ -195,11 +195,13 @@ namespace Aura
             m.Items.Add(Menus.Item("Edit rules…", () => mf?.EditSmartList(l)));
             m.Items.Add(Menus.Item("Save as a normal playlist", () => mf?.FreezeSmartList(l)));
             m.Items.Add(Menus.Item("Delete…", () => mf?.DeleteSmartList(l)));
+            if (mf?.FavSync?.Paired == true) { m.Items.Add(new ToolStripSeparator()); m.Items.Add(mf.SendToPhoneItem(Aura.Smart.Run(l, shell.Lib.Tracks, Library.Now))); }
             m.Show(pt);
         }
 
         void PlaylistMenu(Playlist p, Point pt)
         {
+            var mf = shell as MainForm;
             var m = Menus.New();
             m.Items.Add(Menus.Item("Play", () => shell.Player.PlayList(p.Items)));
             m.Items.Add(Menus.Item("Shuffle", () => shell.Player.ShuffleAll(p.Items)));
@@ -217,6 +219,7 @@ namespace Aura
                     if (shell.Current?.Kind == "playlist" && shell.Current.Id == p.Id) shell.Go(new Route("home"));
                 }
             }));
+            if (mf?.FavSync?.Paired == true) { m.Items.Add(new ToolStripSeparator()); m.Items.Add(mf.SendToPhoneItem(p.Items.Select(shell.Lib.Get).Where(t => t != null).ToList())); }
             m.Show(pt);
         }
     }

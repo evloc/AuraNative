@@ -16,7 +16,8 @@ namespace Aura
         public bool HasArt, Fav, HasLyrics;
         public int Rating;             // 0-5 stars
         public string Era = "";
-        public int Plays;
+        public int Plays;                   // on this PC, plus RemotePlays from your other devices (sync)
+        public int RemotePlays;
 
         public string Name => Title.Length > 0 ? Title : System.IO.Path.GetFileNameWithoutExtension(Path);
         public string ArtistName => Artist.Length > 0 ? Artist : "Unknown artist";
@@ -459,6 +460,16 @@ CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)";
             else Db.Exec("DELETE FROM favorites WHERE track_id=?", t.Id);
             if (was != on) FavChanged?.Invoke(t, on);
             RaiseChanged();
+        }
+
+        // plays of this song on your other devices (favorites sync), counted in Plays; not saved
+        // (sync puts them back each time AURA starts)
+        public void SetRemotePlays(Track t, int n, double lastPlayed)
+        {
+            if (t.RemotePlays == n && lastPlayed <= t.LastPlayed) return;
+            t.Plays = Math.Max(0, t.Plays - t.RemotePlays + n);
+            t.RemotePlays = n;
+            if (lastPlayed > t.LastPlayed) t.LastPlayed = lastPlayed;
         }
 
         public void RecordPlay(Track t)

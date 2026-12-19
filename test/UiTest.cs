@@ -66,6 +66,7 @@ namespace Aura
             else if (script == "update13") Update13Script();
             else if (script == "favsync") FavSyncScript();
             else if (script == "updater") UpdaterScript();
+            else if (script == "sync2") Sync2Script();
             int i = 0; DateTime started = DateTime.Now; bool begun = false;
             var t = new Timer { Interval = 150 };
             t.Tick += (s, e) =>
@@ -1837,6 +1838,141 @@ namespace Aura
                 Ok(Updater.Latest == "0.5.13", "with iphone-v1.0.4 as GitHub's latest, the newest PC version found is " + Updater.Latest);
                 Ok(Updater.Url.EndsWith("/v0.5.13/AURA-Native-Setup.exe"), "and it downloads the PC installer: " + Updater.Url);
                 Ok(Updater.Available == Updater.Newer("0.5.13", App.Version), "offered only if it's newer than this one (" + App.Version + "): " + Updater.Available);
+                return true;
+            });
+        }
+
+        // 0.5.15: AURA sign-in and everything that syncs (favorites, plays, playlists, smart playlists),
+        // Send to iPhone, more devices. The phone's side is iphone/test/sync2.test.ts (both run by /tmp/sync2.sh).
+        static void Sync2Script()
+        {
+            void Phase(string name) { File.WriteAllText("/tmp/ev/s2-phase", name); Console.WriteLine("  phase " + name); }
+            bool Go(int n) => File.Exists("/tmp/ev/s2-go-" + n);
+            List<Track> S = null;
+            var sw = new System.Diagnostics.Stopwatch();
+            bool Within(double sec) { if (!sw.IsRunning) sw.Restart(); if (sw.Elapsed.TotalSeconds > sec) { sw.Reset(); return true; } return false; }
+            void Done() => sw.Reset();
+            string Favs() => string.Join(",", Enumerable.Range(0, 40).Where(i => S[i].Fav));
+            string Items(Playlist p) => p == null ? "-" : string.Join(",", p.Items.Select(id => S.FindIndex(t => t.Id == id)).OrderBy(i => i));
+            Playlist Pl(string name) => L.Playlists.FirstOrDefault(p => p.Name == name);
+            List<string> got = null;
+            SignInForm si = null;
+            Step("scan", () => !L.Scan.Running && L.Tracks.Count > 0 && F.FavSync != null && Pause(4));
+            Step("setup", () =>
+            {
+                FavSync.Every = 1500; FavSync.PlaysEvery = 0;
+                var seen = new HashSet<string>();
+                S = L.Tracks.OrderBy(t => t.Id).Where(t => seen.Add(SyncLock.KeyOf(t))).Take(40).ToList();
+                foreach (var t in L.Tracks.Where(t => t.Fav).ToList()) L.SetFav(t, false);
+                L.SetFav(S[0], true); L.SetFav(S[1], true);
+                for (int i = 0; i < 3; i++) L.RecordPlay(S[0]);
+                for (int i = 0; i < 2; i++) L.RecordPlay(S[5]);
+                foreach (var p in L.Playlists.ToList()) L.DeletePlaylist(p);
+                L.CreatePlaylist("Gym", new[] { S[0].Id, S[1].Id, S[2].Id, S[31].Id });
+                F.Prefs.SmartLists.Clear();
+                F.Prefs.SmartLists.Add(new SmartList { Id = 1, Name = "Juice rotation", Rules = { new SmartRule { Field = "artist", Op = "contains", Value = "juice" } }, Sort = "plays", Limit = 25 });
+                F.Prefs.Save(); F.Side.Invalidate();
+                File.WriteAllText("/tmp/ev/s2-plays", S[0].Plays + "," + S[5].Plays);
+                File.WriteAllText("/tmp/ev/s2-songs.json", "[" + string.Join(",", S.Select(t => Together.Json(new RoomSong { Title = t.Name, Artist = t.Artist, Dur = t.Duration }))) + "]");
+                Ok(!F.FavSync.Paired, "not signed in to start with");
+                F.ShowSignIn();
+                si = Application.OpenForms.OfType<SignInForm>().FirstOrDefault();
+                si.TestFill("Evan", "short");
+                si.TestGo();
+                Ok(si.TestStatus.Contains("8 or more") || si.TestStatus.Contains("at least 8"), "a short password is turned down: " + si.TestStatus);
+                si.TestFill("Evan", "correct horse battery");
+                return true;
+            });
+            Step("sign in shot", () => { if (!Pause(3)) return false; ShotForm(si, "s2_sign_in"); si.TestGo(); return true; });
+            Step("signed in", () => F.FavSync.Paired || Within(60));
+            Step("signed", () =>
+            {
+                Done();
+                Ok(F.FavSync.Paired && F.FavSync.Account == "evan", "signed in as " + F.FavSync.Account);
+                Phase("signed");
+                return true;
+            });
+            Step("go 1", () => Go(1) || Within(150));
+            Step("together", () =>
+            {
+                var gym = Pl("Gym"); var chill = Pl("Chill");
+                return (Favs() == "0,1,2" && S[2].RemotePlays == 4 && gym != null && Items(gym) == "0,1,2,3,31" && chill != null && F.Prefs.SmartLists.Any(x => x.Name == "Long ones")) || Within(40);
+            });
+            Step("together check", () =>
+            {
+                Done();
+                var gym = Pl("Gym"); var chill = Pl("Chill");
+                Ok(Favs() == "0,1,2", "favorites from both: " + Favs());
+                Ok(S[2].RemotePlays == 4 && S[2].Plays >= 4, "song 2's 4 plays on the phone count here: " + S[2].Plays + " plays (" + S[2].RemotePlays + " on the phone)");
+                Ok(L.Playlists.Count(p => p.Name == "Gym") == 1 && Items(gym) == "0,1,2,3,31", "\"Gym\" (made on both before signing in) is one playlist with both's songs: " + Items(gym));
+                Ok(chill != null && Items(chill) == "4,5", "the phone's \"Chill\" is here: " + Items(chill));
+                Ok(F.Prefs.SmartLists.Any(x => x.Name == "Long ones" && x.Rules.Count == 1 && x.Rules[0].Field == "length"), "the phone's smart playlist \"Long ones\" is here with its rule");
+                Ok(F.FavSync.Phones.Any(p => p.Name == "Test iPhone"), "the phone is in this PC's devices: " + string.Join(", ", F.FavSync.Peers.Select(p => p.Name + " (" + p.Kind + ")")));
+                F.Go(new Route("playlist", gym?.Id.ToString() ?? "0"));
+                return true;
+            });
+            Step("gym shot", () =>
+            {
+                if (!Pause(4)) return false;
+                Shot("s2_pc_gym");
+                // changes here: rename Chill, delete the phone's smart playlist
+                L.RenamePlaylist(Pl("Chill"), "Chill vibes");
+                F.Prefs.SmartLists.RemoveAll(x => x.Name == "Long ones"); F.Prefs.Save(); F.FavSync.ListsChanged();
+                Phase("edited");
+                return true;
+            });
+            Step("go 2", () => Go(2) || Within(90));
+            Step("phone edit", () => Items(Pl("Gym")) == "0,2,3,31" || Within(30));
+            Step("phone edit check", () =>
+            {
+                Done();
+                Ok(Items(Pl("Gym")) == "0,2,3,31", "song 1 taken out of Gym on the phone: gone here, and song 31 (not on the phone) is kept: " + Items(Pl("Gym")));
+                F.FavSync.Got += (from, id, done, failed) => got = done;
+                var phone = F.FavSync.Phones.First(p => p.Name == "Test iPhone");
+                F.Sender.Send(new[] { S[30], S[31], S[32] }, phone);
+                Phase("sent");
+                return true;
+            });
+            Step("got", () => got != null || Within(90));
+            Step("got check", () =>
+            {
+                Done();
+                Ok(got != null && got.Count == 3, "the phone got the 3 songs sent (" + (got?.Count ?? 0) + "), checked against their fingerprints");
+                F.Go(new Route("stats"));
+                return true;
+            });
+            Step("stats", () =>
+            {
+                if (!Pause(5)) return false;
+                var rm = F.FavSync.RemoteMonths();
+                var key = SyncLock.KeyOf(S[2]); var month = DateTime.Now.ToString("yyyy-MM");
+                Ok(rm.TryGetValue(key, out var mm) && mm.TryGetValue(month, out var n) && n == 4, "Stats count the phone's plays this month (song 2: 4)");
+                Shot("s2_pc_stats");
+                Phase("ipad");
+                return true;
+            });
+            Step("go 3", () => Go(3) || Within(120));
+            Step("ipad", () => F.FavSync.Peers.Count >= 2 || Within(30));
+            Step("ipad check", () =>
+            {
+                Done();
+                Ok(F.FavSync.Peers.Count == 2 && F.FavSync.Peers.Any(p => p.Name == "Evan's iPad"), "a second device signed in with the same name and password joined: " + string.Join(", ", F.FavSync.Peers.Select(p => p.Name)));
+                Ok(!F.FavSync.Peers.Any(p => p.Name == "Wrong password"), "a device with the wrong password isn't one of them");
+                F.Go(new Route("settings"));
+                return true;
+            });
+            Step("settings", () => { if (!Pause(4)) return false; ScrollToHit("fsnow"); return true; });
+            Step("settings shot", () =>
+            {
+                if (!Pause(4)) return false;
+                Shot("s2_pc_settings");
+                // a restart: still signed in, other devices' plays still counted
+                var old = F.FavSync; old.Dispose();
+                foreach (var t in L.Tracks) L.SetRemotePlays(t, 0, 0);
+                F.FavSync = new FavSync(L, App.DataDir, "test", a => F.BeginInvoke(a), f => F.Invoke(f), () => F.Prefs.SmartLists, () => { });
+                F.FavSync.CatchUp();
+                Ok(F.FavSync.Paired && F.FavSync.Account == "evan" && S[2].RemotePlays == 4, "after a restart: still signed in as evan, and the phone's plays still count (" + S[2].RemotePlays + ")");
+                Phase("done");
                 return true;
             });
         }

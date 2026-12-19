@@ -17,8 +17,9 @@ namespace Aura
         [DataMember] public List<SmartRule> Rules = new List<SmartRule>();
         [DataMember] public string Sort = "added";        // see Smart.Sorts
         [DataMember] public int Limit;                    // 0 = no limit
+        [DataMember] public string SyncId = "";           // the same smart playlist on your other devices
 
-        [OnDeserializing] void Defaults(StreamingContext c) { Name = ""; Rules = new List<SmartRule>(); Sort = "added"; }
+        [OnDeserializing] void Defaults(StreamingContext c) { Name = ""; Rules = new List<SmartRule>(); Sort = "added"; SyncId = ""; }
     }
 
     [DataContract]

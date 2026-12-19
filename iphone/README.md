@@ -18,7 +18,9 @@ Nothing here changes the Windows app or its releases.
   recently added.
 - **Library** — search everything; Songs (sort by recently added, title, artist or most played),
   Artists, Albums, Eras, Playlists and Favorites. Playlists also has **smart playlists** that fill
-  themselves: Most played, Recently played, Recently added, Never played and Forgotten favorites.
+  themselves: Most played, Recently played, Recently added, Never played and Forgotten favorites —
+  and **your own**: New smart playlist, then rules like "Artist contains Juice" and "Length is
+  more than 3 minutes" (all of them or any of them), how to sort, and how many songs at most.
 - **Now Playing** — big cover over a blurred copy of it, colors from the cover, drag to jump,
   shuffle, repeat (all / one), favorite, **sleep timer** (10 minutes to 2 hours or the end of the
   song; it counts down under the moon and fades the music out before it pauses), **Up next**
@@ -40,10 +42,18 @@ Nothing here changes the Windows app or its releases.
   The heart favorites the room's song in your phone's library — or saves it onto the phone first
   if you don't have it.
   Rooms are started on the PC.
-- **Favorites sync with the PC** — More → Sync favorites with your PC, type the code AURA on the
-  PC shows (Settings → iPhone favorites sync → Pair your iPhone) and click Allow on the PC. Hearts
-  then go both ways while AURA is open on both; a heart for a song that isn't on the phone waits
-  until you add it. Everything sent is locked so only your PC and phone can read it.
+- **Your devices (sign-in sync)** — More → Your devices → sign in with an AURA name and password
+  (the same ones on the PC and any other iPhone or iPad; nothing to sign up for). Then favorites,
+  playlists, your own smart playlists and play counts go between all of them while AURA is open,
+  and stats count the plays from every device. A song that isn't on the phone waits until you add
+  it. Everything sent is locked with your password, so pick a good one: a long one you don't use
+  anywhere else. Pairing with a code (1.0.5's way) still works.
+- **Songs from the PC** — on the PC, right-click songs, a playlist or a smart playlist → Send to
+  iPhone. The phone shows "(your PC) sent 3 songs" under More → Your devices; tap it, then Download. It uses
+  your home Wi-Fi when the phone is on it, the internet otherwise, and checks every file arrived
+  whole.
+- **Your stats** — More → Your stats: this month, last month, this year or all time — minutes
+  listened, top songs, top artists and the last 12 months, with plays from your other devices.
 - **More** — stats (songs, plays, time listened), your name, read song info again, find lyrics for
   every song, cover colors on/off.
 
@@ -52,12 +62,12 @@ Nothing here changes the Windows app or its releases.
 GitHub builds it on one of its Macs:
 
 ```
-git tag iphone-v1.0.5
-git push origin iphone-v1.0.5
+git tag iphone-v1.0.6
+git push origin iphone-v1.0.6
 ```
 
 When the "Build AURA for iPhone" run finishes (about 15–25 minutes, see the Actions tab), the
-release **AURA for iPhone 1.0.5** has **AURA.ipa**. Install it with **Sideloadly**: plug in the
+release **AURA for iPhone 1.0.6** has **AURA.ipa**. Install it with **Sideloadly**: plug in the
 iPhone, drag AURA.ipa in, sign in with your Apple ID, press Start. On the phone: Settings →
 General → VPN & Device Management → trust your Apple ID, and turn on Developer Mode if asked.
 
